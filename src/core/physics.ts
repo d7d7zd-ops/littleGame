@@ -3,7 +3,23 @@ import { clamp } from './math/vec2';
 import type { PlayerInput, Warlock } from './types';
 
 /** Integrate one warlock's movement for dt. Walk velocity steers toward intent; knock velocity decays. */
-export function integrateWarlock(w: Warlock, input: PlayerInput | null, dt: number, inLavaSlow: boolean): void {
+export function integrateWarlock(w: Warlock, input: PlayerInput | null, dt: number, inLavaSlow: boolean, speedMul = 1, chargeSpeed = 0): void {
+  if (w.chargeTime > 0) {
+    // Shield charge: fixed-velocity dash, immune to knockback.
+    w.walkVel.x = w.chargeDirX * chargeSpeed;
+    w.walkVel.y = w.chargeDirY * chargeSpeed;
+    w.knockVel.x = 0;
+    w.knockVel.y = 0;
+    w.tumble = 0;
+    w.pos.x += w.walkVel.x * dt;
+    w.pos.y += w.walkVel.y * dt;
+    w.chargeTime = Math.max(0, w.chargeTime - dt);
+    if (w.chargeTime === 0) {
+      w.walkVel.x *= 0.25;
+      w.walkVel.y *= 0.25;
+    }
+    return;
+  }
   let mx = input ? input.moveX : 0;
   let my = input ? input.moveY : 0;
   const ml = Math.hypot(mx, my);
@@ -12,7 +28,7 @@ export function integrateWarlock(w: Warlock, input: PlayerInput | null, dt: numb
     my /= ml;
   }
   const control = w.tumble > 0 ? WARLOCK.tumbleControl : 1;
-  const speed = WARLOCK.moveSpeed * (inLavaSlow ? 0.8 : 1);
+  const speed = WARLOCK.moveSpeed * (inLavaSlow ? 0.8 : 1) * speedMul;
   const tx = mx * speed * control;
   const ty = my * speed * control;
 

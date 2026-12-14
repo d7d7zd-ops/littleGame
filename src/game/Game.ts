@@ -7,6 +7,7 @@ import { GameView } from '../render/GameView';
 import { teamHex } from '../render/palette';
 import type { Quality } from '../render/Renderer';
 import { Hud, MenuScreen } from '../ui/hud';
+import { HighlightDirector, type Highlight } from './Highlights';
 
 export type AppState = 'menu' | 'playing';
 
@@ -35,6 +36,11 @@ export class Game {
   private paused = false;
   private adPaused = false;
   timeScale = 1;
+  private readonly highlights = new HighlightDirector();
+  /** Active slow-motion: real seconds left, total, and target scale. */
+  private slow = { left: 0, total: 0, scale: 1 };
+  /** Real seconds of hit-stop freeze remaining. */
+  private hitstop = 0;
   private roundOverAt = -1;
   private seed: number;
   private readonly playerInput: PlayerInput = emptyInput();
@@ -100,6 +106,10 @@ export class Game {
     this.view.attach(this.world);
     this.hud.attach(this.world);
     this.roundOverAt = -1;
+    this.highlights.reset();
+    this.slow.left = 0;
+    this.hitstop = 0;
+    this.view.setHighlight(false);
   }
 
   startMatch(): void {
@@ -130,7 +140,8 @@ export class Game {
   /** Advance simulation + presentation by real time dt. */
   frame(dt: number, draw = true): void {
     this.clock += dt;
-    this.acc += dt * this.timeScale;
+    const scale = this.timeScale * this.effectScale(dt);
+    this.acc += dt * scale;
     let steps = 0;
     while (this.acc >= DT && steps < MAX_STEPS) {
       this.step();
@@ -139,7 +150,7 @@ export class Game {
     }
     if (steps === MAX_STEPS) this.acc = 0;
     this.hud.update(this.world, dt);
-    this.view.render(this.acc / DT, dt, draw);
+    this.view.render(this.acc / DT, dt * scale, draw, dt);
     if (draw && this.autoQuality) this.trackPerf(dt);
   }
 
@@ -152,7 +163,7 @@ export class Game {
       this.input.sample(
         (x, y, out) => this.view.rig.screenToGround(x, y, out),
         DT,
-        (s) => me.cooldowns[s] <= 0 && me.castLock <= 0,
+        (s) => w.canCast(me, s),
         this.playerInput,
       );
       this.inputMap.set(w.humanId, this.playerInput);
@@ -164,9 +175,44 @@ export class Game {
       this.hud.handleEvents(events, w);
       for (const e of events) {
         if (e.type === 'roundEnd') this.onRoundEnd(e.winnerId);
+        if (e.type === 'hit' && w.humanId >= 0 && (e.targetId === w.humanId || e.sourceId === w.humanId) && e.impulse >= 16) {
+          this.hitstop = Math.max(this.hitstop, Math.min(0.09, 0.03 + e.impulse * 0.002));
+        }
       }
+      const hl = this.highlights.consume(events, w);
+      if (hl) this.startSlowmo(hl);
     }
     if (this.roundOverAt >= 0 && w.time - this.roundOverAt > ROUND_GAP) this.nextRound();
+  }
+
+  /** True while a slow-motion highlight is playing (debug / QA). */
+  get inSlowmo(): boolean {
+    return this.slow.left > 0;
+  }
+
+  private startSlowmo(h: Highlight): void {
+    this.slow = { left: h.duration, total: h.duration, scale: h.scale };
+    this.view.setHighlight(true, h.x, h.y);
+    this.hud.showHighlight(h.title, h.duration + 0.4);
+  }
+
+  /** Combined slow-mo / hit-stop multiplier for this real frame. */
+  private effectScale(dt: number): number {
+    let k = 1;
+    if (this.slow.left > 0) {
+      this.slow.left -= dt;
+      const elapsed = this.slow.total - this.slow.left;
+      const easeIn = Math.min(1, elapsed / 0.08);
+      const easeOut = Math.min(1, Math.max(0, this.slow.left) / 0.35);
+      const w = Math.min(easeIn, easeOut);
+      k *= 1 + (this.slow.scale - 1) * w;
+      if (this.slow.left <= 0) this.view.setHighlight(false);
+    }
+    if (this.hitstop > 0) {
+      this.hitstop -= dt;
+      k *= 0.05;
+    }
+    return k;
   }
 
   private onRoundEnd(winnerId: number): void {

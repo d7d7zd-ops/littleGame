@@ -15,4 +15,4 @@ Debug URL flags: `?bots=1` (spectate an all-bot match), `?seed=123`, `?q=low|med
 
 Visual self-check: `npm run build && npx vite preview` then `npm run shots` (writes PNGs to `shots/`).
 
-Controls: WASD move, mouse aim, LMB / Q fireball, Space / Shift / RMB blink.
+Controls: WASD move, mouse aim, LMB fireball, RMB/F grip hook, Space/Shift blink, Q seeker, E shield rush, R mirror wall.

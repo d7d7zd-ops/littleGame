@@ -1,4 +1,4 @@
-import type { DeathCause, SpellId } from './types';
+import type { DeathCause, RuneKind, SpellId } from './types';
 
 /** Events emitted by the simulation for presentation layers (render, audio, UI). */
 export type GameEvent =
@@ -10,6 +10,8 @@ export type GameEvent =
       t: number;
       targetId: number;
       sourceId: number;
+      /** What caused it: a spell or a body slam. */
+      cause: SpellId | 'slam';
       x: number;
       y: number;
       dirX: number;
@@ -17,7 +19,26 @@ export type GameEvent =
       damage: number;
       impulse: number;
     }
-  | { type: 'projectileEnd'; t: number; projId: number; x: number; y: number; reason: 'hit' | 'expire' | 'clash' }
+  | {
+      /** A knockback strong enough to send the target flying; ringOut = predicted to leave the island. */
+      type: 'launch';
+      t: number;
+      id: number;
+      sourceId: number;
+      ringOut: boolean;
+      impulse: number;
+      x: number;
+      y: number;
+      dirX: number;
+      dirY: number;
+    }
+  | { type: 'projectileEnd'; t: number; projId: number; kind: string; x: number; y: number; reason: 'hit' | 'expire' | 'clash' | 'blocked' }
+  | { type: 'reflect'; t: number; projId: number; wallId: number; x: number; y: number }
+  | { type: 'wallSpawn'; t: number; wallId: number; ownerId: number }
+  | { type: 'chargeStart'; t: number; id: number }
+  | { type: 'chargeEnd'; t: number; id: number }
+  | { type: 'runeSpawn'; t: number; runeId: number; kind: RuneKind; x: number; y: number }
+  | { type: 'runePickup'; t: number; runeId: number; kind: RuneKind; id: number; x: number; y: number }
   | { type: 'lavaEnter'; t: number; id: number; x: number; y: number }
   | { type: 'lavaExit'; t: number; id: number }
   | { type: 'death'; t: number; id: number; killerId: number; cause: DeathCause; x: number; y: number }

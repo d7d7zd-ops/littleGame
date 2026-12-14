@@ -12,6 +12,7 @@ const VignetteShader = {
     tDiffuse: { value: null },
     uStrength: { value: 0.55 },
     uTime: { value: 0 },
+    uHighlight: { value: 0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -21,13 +22,22 @@ const VignetteShader = {
     uniform sampler2D tDiffuse;
     uniform float uStrength;
     uniform float uTime;
+    uniform float uHighlight;
     varying vec2 vUv;
     float h(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233)) + uTime) * 43758.5453); }
     void main() {
-      vec4 c = texture2D(tDiffuse, vUv);
       vec2 d = vUv - 0.5;
+      // Slow-mo: slight chromatic split toward the edges.
+      vec2 ca = d * 0.006 * uHighlight;
+      vec4 c = texture2D(tDiffuse, vUv);
+      c.r = texture2D(tDiffuse, vUv + ca).r;
+      c.b = texture2D(tDiffuse, vUv - ca).b;
       float v = smoothstep(0.85, 0.25, length(d * vec2(1.15, 1.0)));
-      c.rgb *= mix(1.0 - uStrength, 1.0, v);
+      c.rgb *= mix(1.0 - (uStrength + 0.3 * uHighlight), 1.0, v);
+      // Warm grade + cinematic letterbox.
+      c.rgb = mix(c.rgb, c.rgb * vec3(1.08, 0.97, 0.9), uHighlight);
+      float bar = 0.075 * uHighlight;
+      if (vUv.y < bar || vUv.y > 1.0 - bar) c.rgb = vec3(0.0);
       // Warm the darks slightly (lava ambience) and add fine grain.
       c.rgb += vec3(0.012, 0.003, 0.0) * (1.0 - v);
       c.rgb += (h(vUv * 913.0) - 0.5) * 0.012;
@@ -142,6 +152,12 @@ export class Renderer {
       this.composer.setPixelRatio(this.renderer.getPixelRatio());
       this.composer.setSize(this.width, this.height);
     }
+  }
+
+  /** 0..1 slow-mo highlight grading (no-op on low quality). */
+  setHighlight(k: number): void {
+    if (this.vignette) this.vignette.uniforms.uHighlight!.value = k;
+    if (this.bloom) this.bloom.strength = 0.62 + 0.1 * k;
   }
 
   get pixelHeight(): number {

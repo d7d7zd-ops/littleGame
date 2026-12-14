@@ -1,5 +1,22 @@
 import type { GameEvent } from '../core/events';
-import { SPELLS, WARLOCK, ROUND } from '../core/config';
+import { RUNES, SPELLS, WARLOCK, ROUND } from '../core/config';
+import type { RuneKind, SpellId } from '../core/types';
+import { SPELL_KEY_LABEL } from '../input/Input';
+
+export const SPELL_NAMES: Record<SpellId, string> = {
+  fireball: 'Fireball',
+  hook: 'Grip Hook',
+  blink: 'Blink',
+  homing: 'Seeker',
+  charge: 'Shield Rush',
+  wall: 'Mirror Wall',
+};
+const RUNE_NAMES: Record<RuneKind, string> = { haste: 'HASTE', power: 'POWER', ward: 'WARD', heal: 'HEAL' };
+const BUFF_MAX: Record<'haste' | 'power' | 'ward', number> = {
+  haste: RUNES.haste.duration,
+  power: RUNES.power.duration,
+  ward: RUNES.ward.duration,
+};
 import type { World } from '../core/world';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] => {
@@ -28,7 +45,12 @@ export class Hud {
   private readonly bannerSub: HTMLDivElement;
   private readonly toast: HTMLDivElement;
   private readonly bottom: HTMLDivElement;
-  private readonly slots: Record<'fireball' | 'blink', SpellSlot>;
+  private readonly spells: HTMLDivElement;
+  private slots = new Map<SpellId, SpellSlot>();
+  private readonly buffs: HTMLDivElement;
+  private readonly buffEls: Record<'haste' | 'power' | 'ward', HTMLDivElement>;
+  private readonly highlight: HTMLDivElement;
+  private highlightUntil = 0;
   private bannerUntil = 0;
   private toastUntil = 0;
   private lastCount = -1;
@@ -58,18 +80,31 @@ export class Hud {
     this.hpText = el('div', 'hud-hp-text');
     hp.append(this.hpFill, this.hpText);
     this.kbText = el('div', 'hud-kb');
-    const spells = el('div', 'hud-spells');
-    this.slots = {
-      fireball: this.makeSlot('fireball', 'LMB', 'Fireball'),
-      blink: this.makeSlot('blink', 'SPACE', 'Blink'),
+    this.spells = el('div', 'hud-spells');
+    this.buffs = el('div', 'hud-buffs');
+    const mk = (k: 'haste' | 'power' | 'ward') => {
+      const b = el('div', `buff buff-${k}`);
+      b.append(el('span', 'buff-name', RUNE_NAMES[k]), el('i'));
+      this.buffs.appendChild(b);
+      return b;
     };
-    spells.append(this.slots.fireball.root, this.slots.blink.root);
+    this.buffEls = { haste: mk('haste'), power: mk('power'), ward: mk('ward') };
     const hpRow = el('div', 'hud-hp-row');
     hpRow.append(hp, this.kbText);
-    this.bottom.append(hpRow, spells);
+    this.bottom.append(this.buffs, hpRow, this.spells);
 
-    this.root.append(top, this.feed, center, this.toast, this.bottom);
+    this.highlight = el('div', 'hud-highlight');
+
+    this.root.append(top, this.feed, center, this.toast, this.highlight, this.bottom);
     parent.appendChild(this.root);
+  }
+
+  showHighlight(title: string, seconds: number): void {
+    this.highlight.textContent = title;
+    this.highlight.className = 'hud-highlight';
+    void this.highlight.offsetWidth; // restart animation
+    this.highlight.className = 'hud-highlight show';
+    this.highlightUntil = this.now + seconds;
   }
 
   private makeSlot(id: string, key: string, label: string): SpellSlot {
@@ -89,6 +124,17 @@ export class Hud {
     this.colors = world.warlocks.map((w) => this.colorOf(w.colorIndex));
     this.feed.replaceChildren();
     this.bottom.style.display = world.humanId >= 0 ? '' : 'none';
+    this.spells.replaceChildren();
+    this.slots.clear();
+    const me = world.humanId >= 0 ? world.warlocks[world.humanId] : undefined;
+    if (me) {
+      for (const s of me.loadout) {
+        const slot = this.makeSlot(s, SPELL_KEY_LABEL[s], SPELL_NAMES[s]);
+        this.slots.set(s, slot);
+        this.spells.appendChild(slot.root);
+      }
+    }
+    this.highlight.className = 'hud-highlight';
     this.hideBanner();
     this.lastCount = -1;
   }
@@ -120,6 +166,10 @@ export class Hud {
   handleEvents(events: readonly GameEvent[], world: World): void {
     for (const e of events) {
       if (e.type === 'roundStart') this.showBanner('BRAWL!', '', 0.9, 'pop');
+      if (e.type === 'runePickup' && e.id === world.humanId) {
+        this.showToast(`${RUNE_NAMES[e.kind]} RUNE!`, 1.4);
+        this.toast.classList.add(`rune-${e.kind}`);
+      }
       if (e.type === 'ringWarn') this.showToast(e.ring === 1 ? 'THE LAST RING CRUMBLES!' : 'THE OUTER RING CRUMBLES!', 2.6);
       if (e.type === 'death') {
         const row = el('div', 'feed-row');
@@ -150,6 +200,7 @@ export class Hud {
     this.now += dt;
     if (this.now > this.bannerUntil) this.hideBanner();
     if (this.now > this.toastUntil) this.toast.className = 'hud-toast';
+    if (this.now > this.highlightUntil) this.highlight.classList.remove('show');
 
     const n = world.aliveCount;
     if (n !== this.lastCount) {
@@ -176,8 +227,13 @@ export class Hud {
       this.kbText.textContent = `+${kb}% KNOCKBACK`;
       this.kbText.classList.toggle('hot', kb >= 40);
       this.bottom.classList.toggle('burning', me.inLava);
-      this.setSlot(this.slots.fireball, me.cooldowns.fireball, SPELLS.fireball.cooldown);
-      this.setSlot(this.slots.blink, me.cooldowns.blink, SPELLS.blink.cooldown);
+      for (const [s, slot] of this.slots) this.setSlot(slot, me.cooldowns[s], SPELLS[s].cooldown);
+      for (const k of ['haste', 'power', 'ward'] as const) {
+        const left = me.buffs[k];
+        const b = this.buffEls[k];
+        b.classList.toggle('on', left > 0);
+        if (left > 0) (b.lastChild as HTMLElement).style.width = `${(left / BUFF_MAX[k]) * 100}%`;
+      }
       this.bottom.style.opacity = me.alive ? '1' : '0.25';
     }
   }
@@ -205,7 +261,8 @@ export class MenuScreen {
     });
     const controls = el('div', 'menu-controls');
     controls.innerHTML =
-      '<div><b>WASD</b> Move</div><div><b>MOUSE</b> Aim</div><div><b>LMB</b> Fireball</div><div><b>SPACE</b> Blink</div>';
+      '<div><b>WASD</b> Move</div><div><b>LMB</b> Fireball</div><div><b>RMB</b> Hook</div><div><b>SPACE</b> Blink</div>' +
+      '<div><b>Q</b> Seeker</div><div><b>E</b> Shield Rush</div><div><b>R</b> Mirror Wall</div>';
     this.root.append(title, tag, play, controls);
     parent.appendChild(this.root);
   }

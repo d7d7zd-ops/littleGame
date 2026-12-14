@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import type { Warlock } from '../core/types';
 import { teamColor } from './palette';
 import type { Particles } from './Particles';
+import type { Shockwaves } from './Shockwaves';
+import { RUNE_COLORS } from './RuneView';
 
 export const LAVA_Y = -3.0;
 /** Visual scale of the model relative to its collision circle. */
@@ -17,6 +19,32 @@ interface ClothLayer {
 }
 
 let sigilTex: THREE.Texture | null = null;
+
+/** Additive rim-lit bubble (ward / shield). */
+function fresnelMaterial(color: THREE.Color, power = 2.2): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: color }, uAlpha: { value: 1 }, uPower: { value: power } },
+    vertexShader: /* glsl */ `
+      varying vec3 vN; varying vec3 vV;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vN = normalize(mat3(modelMatrix) * normal);
+        vV = normalize(cameraPosition - wp.xyz);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor; uniform float uAlpha; uniform float uPower;
+      varying vec3 vN; varying vec3 vV;
+      void main() {
+        float f = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), uPower);
+        gl_FragColor = vec4(uColor * (0.08 + f) * uAlpha, 1.0);
+      }`,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+}
 export function setSigilTexture(t: THREE.Texture): void {
   sigilTex = t;
 }
@@ -27,6 +55,18 @@ export class WarlockView {
   private readonly tilt = new THREE.Group();
   private readonly yaw = new THREE.Group();
   private readonly staff = new THREE.Group();
+  private readonly hat = new THREE.Group();
+  private readonly shield: THREE.Mesh;
+  private readonly shieldMat: THREE.ShaderMaterial;
+  private readonly ward: THREE.Mesh;
+  private readonly wardMat: THREE.ShaderMaterial;
+  /** Squash/stretch spring (0 = rest, + = stretched tall). */
+  private squash = 0;
+  private squashVel = 0;
+  private hatPop = 0;
+  private hatSpin = 0;
+  private wasAirborne = false;
+  private auraAcc = 0;
   private readonly crystalMat: THREE.MeshBasicMaterial;
   private readonly eyeMat: THREE.MeshBasicMaterial;
   private readonly clothMats: THREE.MeshStandardMaterial[] = [];
@@ -51,7 +91,7 @@ export class WarlockView {
   private lastZ = 0;
   readonly isPlayer: boolean;
 
-  constructor(w: Warlock, private readonly particles: Particles) {
+  constructor(w: Warlock, private readonly particles: Particles, private readonly waves: Shockwaves) {
     this.isPlayer = w.isPlayer;
     this.color = teamColor(w.colorIndex).clone();
     const c = this.color;
@@ -95,7 +135,7 @@ export class WarlockView {
     }
 
     // Crooked witch hat.
-    const hat = new THREE.Group();
+    const hat = this.hat;
     const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.7, 0.05, 11), hatMat);
     brim.castShadow = true;
     hat.add(brim);
@@ -133,6 +173,21 @@ export class WarlockView {
     this.staff.add(halo);
     this.staff.position.set(0.15, 0.9, 0.82);
     this.yaw.add(this.staff);
+
+    // Shield-charge barrier (front hemisphere) and ward bubble.
+    this.shieldMat = fresnelMaterial(c.clone().multiplyScalar(3.5), 1.4);
+    this.shield = new THREE.Mesh(new THREE.SphereGeometry(1.05, 14, 8, 0, Math.PI), this.shieldMat);
+    this.shield.rotation.y = Math.PI / 2;
+    this.shield.position.set(0.25, 1.05, 0);
+    this.shield.scale.set(0.8, 1.15, 1.05);
+    this.shield.visible = false;
+    this.yaw.add(this.shield);
+    const wc = RUNE_COLORS.ward;
+    this.wardMat = fresnelMaterial(new THREE.Color(wc[0], wc[1], wc[2]), 2.6);
+    this.ward = new THREE.Mesh(new THREE.IcosahedronGeometry(1.3, 2), this.wardMat);
+    this.ward.position.y = 1.1;
+    this.ward.visible = false;
+    this.root.add(this.ward);
 
     this.tilt.add(this.yaw);
     this.root.add(this.tilt);
@@ -194,7 +249,9 @@ export class WarlockView {
   }
 
   onHit(impulse: number): void {
-    this.flash = Math.min(1.5, 0.6 + impulse * 0.04);
+    this.flash = Math.min(1, 0.45 + impulse * 0.025);
+    // Impact squash, then the launch stretches the body along the flight.
+    this.squashVel += Math.min(6, impulse * 0.22);
   }
 
   onCast(): void {
@@ -249,6 +306,7 @@ export class WarlockView {
         this.tumbleAxis.set(w.knockVel.y / kl, 0, -w.knockVel.x / kl);
         this.tumbleFlips = w.tumbleMax > 0.75 ? Math.min(3, Math.round(w.tumbleMax * 1.3)) : 0;
         this.tumbleAngle = 0;
+        if (this.tumbleFlips > 0) this.hatPop = 1;
       }
       const p = 1 - w.tumble / w.tumbleMax;
       const h = Math.min(3.4, Math.max(0, (w.tumbleMax - 0.3) * 2.6));
@@ -267,6 +325,41 @@ export class WarlockView {
     } else {
       this.lastTumbleMax = 0;
       this.tumbleAngle *= Math.max(0, 1 - dt * 10);
+    }
+
+    // --- Landing: squash + dust ring ---
+    const airborne = arc > 0.35;
+    if (this.wasAirborne && !airborne && w.alive) {
+      this.squashVel -= 5;
+      if (onGround) {
+        this.waves.spawn(x, 0.06, z, 0.6, 2.6, 0.45, [this.color.r * 1.5, this.color.g * 1.5, this.color.b * 1.5]);
+        this.particles.emit({
+          x, y: 0.2, z, count: 18, speed: 3.2, dir: [0, 0.25, 0], cone: 1, life: [0.25, 0.5], size: [0.35, 0.6],
+          color: [1.6, 1.2, 1.0], colorEnd: [0.2, 0.12, 0.1], gravity: -2, drag: 4, jitter: 0.3,
+        });
+      }
+    }
+    this.wasAirborne = airborne;
+
+    // Squash/stretch spring.
+    this.squashVel += (-90 * this.squash - 11 * this.squashVel) * dt;
+    this.squash += this.squashVel * dt;
+    this.squash = Math.max(-0.4, Math.min(0.4, this.squash));
+    const sq = 1 + this.squash;
+    this.yaw.scale.set(1 / Math.sqrt(sq), sq, 1 / Math.sqrt(sq));
+
+    // Hat pops off the head during big tumbles, spins, and drops back on.
+    if (this.hatPop > 0) {
+      this.hatPop = w.tumble > 0 ? 1 : Math.max(0, this.hatPop - dt * 3);
+      const p = w.tumbleMax > 0 && w.tumble > 0 ? 1 - w.tumble / w.tumbleMax : 1;
+      this.hatSpin += dt * 13 * this.hatPop;
+      const lift = Math.sin(Math.min(1, p) * Math.PI) * 1.3 * this.hatPop;
+      this.hat.position.set(-0.06 - lift * 0.3, 1.88 + lift, 0);
+      this.hat.rotation.set(0.16 + this.hatSpin, 0, 0.24 + lift * 0.6);
+    } else {
+      this.hatSpin = 0;
+      this.hat.position.set(-0.06, 1.88, 0);
+      this.hat.rotation.set(0.16, 0, 0.24);
     }
 
     this.root.position.set(x, this.y + arc, z);
@@ -296,17 +389,63 @@ export class WarlockView {
     const thrust = Math.sin(Math.min(1, this.castAnim) * Math.PI) * 0.55;
     this.staff.position.set(0.15 + thrust, 0.9 + Math.sin(time * 3.1 + this.phase) * 0.08, 0.82 - thrust * 0.4);
     this.staff.rotation.set(0.1, 0, -0.18 - thrust * 0.9);
+    if (w.tumble > 0) {
+      // Flail.
+      const f = Math.min(1, w.tumble * 2);
+      this.staff.rotation.x += Math.sin(time * 23 + this.phase) * 0.9 * f;
+      this.staff.rotation.z += Math.cos(time * 19) * 0.7 * f;
+      this.staff.position.z += 0.35 * f;
+    }
     const halo = this.staff.getObjectByName('halo');
     if (halo) halo.rotation.z = time * 2;
     const crystalBoost = 1 + this.castAnim * 2.5;
     this.crystalMat.color.copy(this.color).multiplyScalar(4 * crystalBoost);
+    if (w.buffs.power > 0) {
+      const pc = RUNE_COLORS.power;
+      const k = 0.6 + 0.4 * Math.sin(time * 12);
+      this.crystalMat.color.setRGB(pc[0] * 1.5 * k * crystalBoost, pc[1] * 1.5 * k * crystalBoost, pc[2] * 1.5 * k * crystalBoost);
+    }
+
+    // --- Charge shield + buff auras ---
+    const charging = w.chargeTime > 0;
+    this.shield.visible = charging;
+    if (charging) {
+      this.shieldMat.uniforms.uAlpha!.value = 0.8 + 0.2 * Math.sin(time * 40);
+      this.particles.emit({
+        x, y: this.y + 1, z, count: 3, speed: 2, dir: [-w.chargeDirX, 0, -w.chargeDirY], cone: 0.3,
+        life: [0.15, 0.3], size: [0.4, 0.7], color: [this.color.r * 4, this.color.g * 4, this.color.b * 4], gravity: 0, drag: 2, jitter: 0.6,
+      });
+    }
+    const wardLeft = w.buffs.ward;
+    this.ward.visible = wardLeft > 0;
+    if (wardLeft > 0) {
+      this.wardMat.uniforms.uAlpha!.value = (wardLeft < 1.2 ? 0.5 + 0.5 * Math.sin(time * 28) : 1) * (0.9 + 0.1 * Math.sin(time * 4));
+      this.ward.rotation.y = time * 0.6;
+    }
+    this.auraAcc += dt;
+    if (this.auraAcc > 0.045) {
+      this.auraAcc = 0;
+      if (w.buffs.haste > 0 && sp > 1) {
+        const hc = RUNE_COLORS.haste;
+        this.particles.emit({ x, y: this.y + 0.25, z, count: 2, speed: 0.5, life: [0.3, 0.55], size: [0.3, 0.5], color: hc, gravity: 0.5, jitter: 0.5 });
+      }
+      if (w.buffs.power > 0) {
+        const pc = RUNE_COLORS.power;
+        const a = time * 6;
+        this.particles.emit({
+          x: x + Math.cos(a) * 0.9, y: this.y + 1.2, z: z + Math.sin(a) * 0.9, count: 1, speed: 0.3,
+          life: [0.3, 0.5], size: [0.35, 0.5], color: pc, gravity: 1, jitter: 0.1,
+        });
+      }
+    }
 
     // --- Hit flash / lava burn ---
-    this.flash = Math.max(0, this.flash - dt * 4);
+    this.flash = Math.max(0, this.flash - dt * 6);
     const burning = w.inLava;
     const flick = burning ? 0.6 + 0.4 * Math.sin(time * 30 + this.phase) : 0;
     for (const m of this.clothMats) {
-      m.emissive.setRGB(this.flash * 2.5 + flick * 1.6, this.flash * 2.5 + flick * 0.35, this.flash * 2.5 + flick * 0.05);
+      const f = this.flash * 1.1;
+      m.emissive.setRGB(f * (0.6 + this.color.r * 0.5) + flick * 1.6, f * (0.6 + this.color.g * 0.5) + flick * 0.35, f * (0.6 + this.color.b * 0.5) + flick * 0.05);
     }
     if (burning) this.burn(x, z, dt, 1);
 

@@ -3,10 +3,33 @@ import type { PlayerInput, SpellId } from '../core/types';
 /** Projects a canvas-relative NDC point onto the ground plane (provided by the render layer). */
 export type ScreenToWorld = (ndcX: number, ndcY: number, out: { x: number; y: number }) => boolean;
 
+/** Default key bindings (KeyboardEvent.code → spell). Mouse: LMB fireball (hold), RMB hook. */
+export const KEY_BINDINGS: Record<string, SpellId> = {
+  Space: 'blink',
+  ShiftLeft: 'blink',
+  ShiftRight: 'blink',
+  KeyQ: 'homing',
+  KeyE: 'charge',
+  KeyR: 'wall',
+  KeyF: 'hook',
+};
+
+/** Display labels for the HUD. */
+export const SPELL_KEY_LABEL: Record<SpellId, string> = {
+  fireball: 'LMB',
+  hook: 'RMB',
+  blink: 'SPACE',
+  homing: 'Q',
+  charge: 'E',
+  wall: 'R',
+};
+
 const GAME_KEYS = new Set([
-  'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight', 'KeyQ', 'KeyE',
+  'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'KeyW', 'KeyA', 'KeyS', 'KeyD', ...Object.keys(KEY_BINDINGS),
 ]);
 const BUFFER = 0.22;
+/** When several one-shots are buffered, the most defensive goes first. */
+const PRIORITY: SpellId[] = ['blink', 'charge', 'wall', 'hook', 'homing', 'fireball'];
 
 /** Keyboard + mouse → core PlayerInput. Pure numbers out; no engine types. */
 export class Input {
@@ -24,8 +47,8 @@ export class Input {
       if (GAME_KEYS.has(e.code)) e.preventDefault();
       if (e.repeat) return;
       this.keys.add(e.code);
-      if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyE') this.buffered.set('blink', BUFFER);
-      if (e.code === 'KeyQ') this.buffered.set('fireball', BUFFER);
+      const s = KEY_BINDINGS[e.code];
+      if (s) this.buffered.set(s, BUFFER);
     });
     window.addEventListener('keyup', (e) => {
       if (GAME_KEYS.has(e.code)) e.preventDefault();
@@ -47,7 +70,7 @@ export class Input {
         this.lmb = true;
         this.buffered.set('fireball', BUFFER);
       }
-      if (e.button === 2) this.buffered.set('blink', BUFFER);
+      if (e.button === 2) this.buffered.set('hook', BUFFER);
     });
     window.addEventListener('pointerup', (e) => {
       if (e.button === 0) this.lmb = false;
@@ -78,19 +101,21 @@ export class Input {
     }
 
     out.cast = null;
-    if (this.enabled) {
-      // Blink has priority (escape), then buffered/held fireball.
-      for (const [s, t] of this.buffered) {
-        const nt = t - dt;
-        if (nt <= 0) this.buffered.delete(s);
-        else this.buffered.set(s, nt);
-      }
-      if (this.buffered.has('blink') && ready('blink')) {
-        out.cast = 'blink';
-        this.buffered.delete('blink');
-      } else if ((this.lmb || this.buffered.has('fireball')) && ready('fireball')) {
-        out.cast = 'fireball';
-        this.buffered.delete('fireball');
+    for (const [s, t] of this.buffered) {
+      const nt = t - dt;
+      if (nt <= 0) this.buffered.delete(s);
+      else this.buffered.set(s, nt);
+    }
+    if (!this.enabled) {
+      this.buffered.clear();
+      return out;
+    }
+    for (const s of PRIORITY) {
+      const wants = this.buffered.has(s) || (s === 'fireball' && this.lmb);
+      if (wants && ready(s)) {
+        out.cast = s;
+        this.buffered.delete(s);
+        break;
       }
     }
     return out;

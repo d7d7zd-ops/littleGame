@@ -56,5 +56,26 @@ await shoot('bots', `?bots=1&${q}`, [
 ]);
 await shoot('menu', `?${q}`, [[6, 'attract']]);
 
+// Slow-mo highlight: advance until the director fires, then capture mid-effect.
+await page.goto(base + `?bots=1&${q}`, { waitUntil: 'load' });
+await page.waitForFunction(() => !!window.__wb, null, { timeout: 30000 });
+const found = await page.evaluate(() => {
+  const g = window.__wb.game;
+  for (let i = 0; i < 1800; i++) {
+    g.frame(1 / 30, false);
+    if (g.inSlowmo) {
+      for (let k = 0; k < 8; k++) g.frame(1 / 30, false);
+      g.frame(1 / 30, true);
+      return true;
+    }
+  }
+  return false;
+});
+if (found) {
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: join(outDir, 'highlight.png') });
+  console.log('saved', join(outDir, 'highlight.png'));
+} else console.log('no highlight within 60s');
+
 console.log(errors.length ? errors.join('\n') : 'no console errors');
 await browser.close();

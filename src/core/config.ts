@@ -53,10 +53,61 @@ export const SPELLS = {
     range: 26,
     damage: 9,
     knockback: 14,
-    castDelay: 0.08,
   },
   blink: {
     cooldown: 6,
     range: 7.5,
   },
+  hook: {
+    cooldown: 7,
+    speed: 32,
+    radius: 0.45,
+    range: 15,
+    damage: 4,
+    /** Pull impulse toward the caster (scales with damage taken like knockback). */
+    pull: 19,
+  },
+  charge: {
+    cooldown: 6.5,
+    speed: 24,
+    duration: 0.38,
+    damage: 7,
+    knockback: 17,
+    /** Extra contact distance while charging. */
+    reach: 0.3,
+  },
+  wall: {
+    cooldown: 9,
+    length: 5,
+    duration: 3.8,
+    /** Distance in front of the caster. */
+    offset: 2.3,
+  },
+  homing: {
+    cooldown: 5,
+    speed: 12.5,
+    radius: 0.45,
+    turnRate: 3.1,
+    lifetime: 4.2,
+    damage: 7,
+    knockback: 11.5,
+    /** Max distance from the aim point to lock a target. */
+    lockRadius: 7,
+  },
 } satisfies Record<string, SpellTuning>;
+
+export const RUNES = {
+  firstAt: 4,
+  interval: 6.5,
+  maxActive: 3,
+  pickupRadius: 1.05,
+  /** Seconds a rune stays before fading away. */
+  lifetime: 16,
+  haste: { duration: 5, speedMul: 1.45 },
+  power: { duration: 6, knockbackMul: 1.45 },
+  ward: { duration: 6, damageMul: 0.5, knockbackMul: 0.5 },
+  heal: { hp: 35, damageTakenReduce: 30 },
+};
+
+/** A knockback this strong (after scaling) counts as a launch for highlight detection. */
+export const LAUNCH_IMPULSE = 13;

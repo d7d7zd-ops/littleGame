@@ -1,7 +1,7 @@
 import type { Vec2 } from './math/vec2';
 
-export type SpellId = 'fireball' | 'blink';
-export const SPELL_IDS: readonly SpellId[] = ['fireball', 'blink'];
+export type SpellId = 'fireball' | 'blink' | 'hook' | 'charge' | 'wall' | 'homing';
+export const SPELL_IDS: readonly SpellId[] = ['fireball', 'hook', 'blink', 'homing', 'charge', 'wall'];
 
 /** Per-tick intent for one warlock. Produced by input (player) or AI (bots). Plain numbers only. */
 export interface PlayerInput {
@@ -17,9 +17,20 @@ export interface PlayerInput {
 
 export const emptyInput = (): PlayerInput => ({ moveX: 0, moveY: 0, aimX: 0, aimY: 0, cast: null });
 
-export type PersonalityId = 'aggressive' | 'sniper' | 'opportunist';
+/** Bot behaviour archetypes. */
+export type PersonalityId = 'aggressive' | 'sniper' | 'runeHunter';
 
 export type DeathCause = 'lava' | 'blast';
+
+export type RuneKind = 'haste' | 'power' | 'ward' | 'heal';
+export const RUNE_KINDS: readonly RuneKind[] = ['haste', 'power', 'ward', 'heal'];
+
+/** Timed buffs (seconds remaining; 0 = inactive). */
+export interface Buffs {
+  haste: number;
+  power: number;
+  ward: number;
+}
 
 export interface Warlock {
   id: number;
@@ -28,6 +39,8 @@ export interface Warlock {
   colorIndex: number;
   isPlayer: boolean;
   personality: PersonalityId;
+  /** Spells this warlock can cast. */
+  loadout: SpellId[];
 
   pos: Vec2;
   prevPos: Vec2;
@@ -62,13 +75,21 @@ export interface Warlock {
   /** Time of most recent cast, for render casting pose. */
   lastCastTime: number;
 
+  /** Shield charge: seconds remaining and direction. */
+  chargeTime: number;
+  chargeDirX: number;
+  chargeDirY: number;
+
+  buffs: Buffs;
+
   kills: number;
   damageDealt: number;
+  runesTaken: number;
   /** 1 = winner. 0 while still alive & round running. */
   placement: number;
 }
 
-export type ProjectileKind = 'fireball';
+export type ProjectileKind = 'fireball' | 'hook' | 'homing';
 
 export interface Projectile {
   id: number;
@@ -84,6 +105,35 @@ export interface Projectile {
   knockback: number;
   alive: boolean;
   bornTime: number;
+  /** Homing target (-1 none). */
+  targetId: number;
+  /** Max turn rate in rad/s (homing only). */
+  turnRate: number;
+  /** Times reflected by walls. */
+  reflections: number;
+}
+
+/** A reflective barrier segment (projectiles bounce off). */
+export interface Wall {
+  id: number;
+  ownerId: number;
+  /** Centre. */
+  x: number;
+  y: number;
+  /** Unit normal (facing away from the caster). */
+  nx: number;
+  ny: number;
+  halfLen: number;
+  born: number;
+  expires: number;
+}
+
+export interface Rune {
+  id: number;
+  kind: RuneKind;
+  x: number;
+  y: number;
+  born: number;
 }
 
 export type RingState = 'solid' | 'warning' | 'collapsed';

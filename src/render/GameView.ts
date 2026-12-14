@@ -9,6 +9,9 @@ import { teamColor } from './palette';
 import { Particles } from './Particles';
 import { ProjectileViews } from './ProjectileView';
 import { Renderer, type Quality } from './Renderer';
+import { RUNE_COLORS, RuneViews } from './RuneView';
+import { Shockwaves } from './Shockwaves';
+import { WallViews } from './WallView';
 import { createGlowTexture, createSigilTexture } from './textures/stoneTexture';
 import { LAVA_Y, setSigilTexture, WarlockView } from './WarlockView';
 
@@ -27,6 +30,11 @@ export class GameView {
   private readonly lava: THREE.Mesh;
   private readonly lavaMat: THREE.ShaderMaterial;
   private readonly projectiles: ProjectileViews;
+  private readonly walls: WallViews;
+  private readonly runes: RuneViews;
+  private readonly waves = new Shockwaves();
+  /** Cinematic focus (slow-mo highlight): world XZ + strength 0..1. */
+  private cine = { x: 0, z: 0, k: 0, target: 0 };
   private warlocks: WarlockView[] = [];
   private readonly labels: Label[] = [];
   private readonly tmp = new THREE.Vector3();
@@ -46,7 +54,8 @@ export class GameView {
     this.renderer.setCamera(this.rig.camera);
     const scene = this.renderer.scene;
 
-    setSigilTexture(createSigilTexture());
+    const sigil = createSigilTexture();
+    setSigilTexture(sigil);
 
     this.lavaMat = createLavaMaterial();
     this.lava = new THREE.Mesh(new THREE.PlaneGeometry(420, 420, 1, 1), this.lavaMat);
@@ -59,6 +68,11 @@ export class GameView {
 
     this.projectiles = new ProjectileViews(createGlowTexture(), this.particles);
     scene.add(this.projectiles.group);
+    this.walls = new WallViews((ownerId) => this.world?.warlocks[ownerId]?.colorIndex ?? 0);
+    scene.add(this.walls.group);
+    this.runes = new RuneViews(sigil);
+    scene.add(this.runes.group);
+    scene.add(this.waves.group);
     scene.add(this.particles.points);
   }
 
@@ -72,7 +86,7 @@ export class GameView {
       v.dispose();
     }
     this.warlocks = world.warlocks.map((w) => {
-      const v = new WarlockView(w, this.particles);
+      const v = new WarlockView(w, this.particles, this.waves);
       scene.add(v.root);
       scene.add(v.sigilMesh);
       return v;
@@ -139,7 +153,12 @@ export class GameView {
         }
         case 'hit': {
           this.warlocks[e.targetId]?.onHit(e.impulse);
-          if (e.damage > 0) {
+          if (e.cause === 'charge' || e.cause === 'slam') {
+            this.waves.spawn(e.x, 1.0, e.y, 0.3, e.cause === 'charge' ? 2.4 : 1.6, 0.3, [1.4, 1.2, 1.0]);
+          }
+          if (e.cause === 'hook') {
+            this.particles.emit({ x: e.x, y: 1.1, z: e.y, count: 18, speed: 5, life: [0.15, 0.35], size: [0.3, 0.6], color: [1.5, 2.8, 4.5], gravity: 0, drag: 4 });
+          } else if (e.damage > 0) {
             this.particles.emit({
               x: e.x, y: 1.1, z: e.y, count: 26, speed: 7, dir: [e.dirX, 0.3, e.dirY], cone: 0.6,
               life: [0.2, 0.5], size: [0.4, 0.8], color: [8, 4, 1.2], gravity: -6, drag: 3,
@@ -151,8 +170,40 @@ export class GameView {
           break;
         }
         case 'projectileEnd':
-          this.projectiles.burst(e.x, e.y, e.reason !== 'expire');
+          if (e.kind !== 'hook' || e.reason !== 'hit') this.projectiles.burst(e.kind, e.x, e.y, e.reason !== 'expire');
+          if (e.reason === 'blocked') this.waves.spawn(e.x, 1.1, e.y, 0.3, 1.8, 0.3, [1.2, 1.2, 1.5]);
           break;
+        case 'reflect':
+          this.walls.onReflect(e.wallId, e.x, e.y);
+          this.particles.emit({ x: e.x, y: 1.15, z: e.y, count: 24, speed: 6, life: [0.15, 0.35], size: [0.35, 0.7], color: [3, 3.5, 4.5], gravity: 0, drag: 4 });
+          break;
+        case 'wallSpawn': {
+          const owner = world.warlocks[e.ownerId];
+          if (owner) {
+            const c = teamColor(owner.colorIndex);
+            this.particles.emit({ x: owner.pos.x, y: 0.5, z: owner.pos.y, count: 20, speed: 4, life: [0.2, 0.5], size: [0.3, 0.6], color: [c.r * 4, c.g * 4, c.b * 4], gravity: 0, drag: 3, jitter: 0.6 });
+          }
+          break;
+        }
+        case 'chargeStart': {
+          const w = world.warlocks[e.id]!;
+          const c = teamColor(w.colorIndex);
+          this.waves.spawn(w.pos.x, 0.08, w.pos.y, 0.5, 2.4, 0.35, [c.r * 1.4, c.g * 1.4, c.b * 1.4]);
+          break;
+        }
+        case 'runeSpawn': {
+          const c = RUNE_COLORS[e.kind];
+          this.waves.spawn(e.x, 0.06, e.y, 0.2, 2.2, 0.6, c);
+          this.particles.emit({ x: e.x, y: 0.3, z: e.y, count: 26, speed: 6, dir: [0, 1, 0], cone: 0.25, life: [0.4, 0.9], size: [0.3, 0.6], color: c, gravity: -4, drag: 1.5, jitter: 0.4 });
+          break;
+        }
+        case 'runePickup': {
+          const c = RUNE_COLORS[e.kind];
+          this.waves.spawn(e.x, 0.08, e.y, 0.4, 3.6, 0.5, c);
+          this.particles.emit({ x: e.x, y: 1.2, z: e.y, count: 40, speed: 5, life: [0.3, 0.7], size: [0.35, 0.7], color: c, gravity: 2, drag: 2.5, jitter: 0.3 });
+          if (e.id === this.followId) this.rig.addTrauma(0.15);
+          break;
+        }
         case 'lavaEnter':
           this.particles.emit({
             x: e.x, y: LAVA_Y + 0.3, z: e.y, count: 30, speed: 6, dir: [0, 1, 0], cone: 0.4,
@@ -177,7 +228,19 @@ export class GameView {
   }
 
   /** Draw a frame. alpha = interpolation factor between previous and current sim step. */
-  render(alpha: number, dt: number, draw = true): void {
+  /** Start/stop the cinematic highlight focus. */
+  setHighlight(on: boolean, x = 0, z = 0): void {
+    this.cine.target = on ? 1 : 0;
+    if (on) {
+      this.cine.x = x;
+      this.cine.z = z;
+    }
+  }
+
+  /**
+   * @param dt scaled (game) time for animation; realDt unscaled for camera smoothing.
+   */
+  render(alpha: number, dt: number, draw = true, realDt = dt): void {
     const world = this.world;
     if (!world) return;
     this.time += dt;
@@ -197,7 +260,10 @@ export class GameView {
       const f = lerpAngle(w.prevFacing, w.facing, alpha);
       v.update(w, x, z, f, dt, t, !w.inLava);
     }
-    this.projectiles.sync(world.projectiles, alpha, dt, t);
+    this.projectiles.sync(world.projectiles, world.warlocks, alpha, dt, t);
+    this.walls.sync(world.walls, dt, world.time);
+    this.runes.sync(world.runes, t, world.time);
+    this.waves.update(dt);
 
     // Ambient embers rising from the lava around the island.
     this.emberAcc += dt * 26;
@@ -239,7 +305,14 @@ export class GameView {
         fz = (fz / n) * 0.6;
       }
     }
-    this.rig.update(dt, fx, fz, ground);
+    // Slow-mo highlight: pull focus toward the action.
+    const c = this.cine;
+    c.k += (c.target - c.k) * Math.min(1, realDt * 6);
+    fx += (c.x - fx) * c.k;
+    fz += (c.z - fz) * c.k;
+    this.rig.zoom = 1 - 0.28 * c.k;
+    this.renderer.setHighlight(c.k);
+    this.rig.update(realDt, fx, fz, ground);
 
     // Shadow camera follows focus.
     const moon = this.renderer.moon;

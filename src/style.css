@@ -112,3 +112,30 @@ html, body {
   .hud-banner { font-size: 44px; }
   .hud-banner.count { font-size: 60px; }
 }
+
+/* Phase 2: spell icons, buffs, highlight */
+.spell-hook .spell-icon { background: radial-gradient(circle at 50% 40%, #f0f8ff 0 8%, #8ab4d8 20%, #2d5a8a 50%, #0a1424 85%); }
+.spell-homing .spell-icon { background: radial-gradient(circle at 45% 45%, #fff0ff 0 8%, #d08aff 22%, #6a1ab8 55%, #18062a 85%); }
+.spell-charge .spell-icon { background: radial-gradient(circle at 50% 55%, #ffffff 0 10%, #ffd36a 25%, #c06a10 55%, #2a1200 85%); }
+.spell-wall .spell-icon { background: repeating-linear-gradient(60deg, rgba(120,255,240,.25) 0 4px, transparent 4px 9px), radial-gradient(circle, #9affea 0 12%, #1aa89a 45%, #042a28 85%); }
+.hud-spells { gap: 10px; }
+.spell-icon { width: 50px; height: 50px; }
+.hud-buffs { display: flex; gap: 8px; min-height: 22px; }
+.buff { display: none; position: relative; overflow: hidden; padding: 2px 10px; border-radius: 6px; font-size: 11px; font-weight: 900; letter-spacing: 1px; background: rgba(0,0,0,.6); }
+.buff.on { display: block; }
+.buff i { position: absolute; left: 0; bottom: 0; height: 3px; background: currentColor; }
+.buff-haste { color: #c8ff5a; border: 1px solid #c8ff5a; }
+.buff-power { color: #ff5ab0; border: 1px solid #ff5ab0; }
+.buff-ward { color: #6ac8ff; border: 1px solid #6ac8ff; }
+.hud-toast.rune-haste { color: #d8ff7a; text-shadow: 0 0 12px #8f0; }
+.hud-toast.rune-power { color: #ff8ad0; text-shadow: 0 0 12px #f0a; }
+.hud-toast.rune-ward { color: #9adcff; text-shadow: 0 0 12px #08f; }
+.hud-toast.rune-heal { color: #9affb0; text-shadow: 0 0 12px #0f6; }
+.hud-highlight {
+  position: absolute; top: 76%; left: 50%; transform: translate(-50%, -50%) scale(.6); opacity: 0;
+  font-size: 46px; font-weight: 900; letter-spacing: 5px; color: #fff3c0; white-space: nowrap; font-style: italic;
+  text-shadow: 0 0 20px #ff8a00, 0 0 40px #ff3a00, 0 4px 0 #6a1a00, 0 8px 18px #000;
+}
+.hud-highlight.show { animation: hl-in .35s cubic-bezier(.2,1.6,.4,1) forwards; }
+@keyframes hl-in { 0% { opacity: 0; transform: translate(-50%, -50%) scale(2.2) skewX(-12deg); } 100% { opacity: 1; transform: translate(-50%, -50%) scale(1) skewX(-8deg); } }
+.menu-controls { flex-wrap: wrap; justify-content: center; max-width: 760px; row-gap: 8px; }

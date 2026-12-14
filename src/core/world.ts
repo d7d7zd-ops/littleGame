@@ -1,12 +1,24 @@
-import { BotBrain } from './ai/bot';
+import { BotBrain, loadoutFor } from './ai/bot';
 import { Arena } from './arena';
-import { DT, ROUND, WARLOCK } from './config';
+import { DT, LAUNCH_IMPULSE, ROUND, RUNES, SPELLS, WARLOCK } from './config';
 import type { GameEvent } from './events';
 import { v2 } from './math/vec2';
 import { integrateWarlock, resolveWarlockCollisions } from './physics';
 import { Rng } from './rng';
 import { SPELL_REGISTRY } from './spells';
-import { emptyInput, SPELL_IDS, type PersonalityId, type PlayerInput, type Projectile, type RoundPhase, type Warlock } from './types';
+import {
+  emptyInput,
+  RUNE_KINDS,
+  SPELL_IDS,
+  type PersonalityId,
+  type PlayerInput,
+  type Projectile,
+  type Rune,
+  type RoundPhase,
+  type SpellId,
+  type Wall,
+  type Warlock,
+} from './types';
 
 export interface WorldOptions {
   seed: number;
@@ -15,6 +27,8 @@ export interface WorldOptions {
   /** Id of the human-controlled warlock, or -1 for an all-bot match. */
   humanId: number;
   names?: string[];
+  /** Human loadout (defaults to every spell). */
+  humanLoadout?: SpellId[];
 }
 
 export interface SpawnProjectileArgs {
@@ -34,7 +48,7 @@ const BOT_NAMES = [
   'Morwen', 'Vexor', 'Ashka', 'Grimble', 'Sylra', 'Kaltor', 'Nyx', 'Brann', 'Ilsa', 'Zorvek', 'Quill', 'Ember',
   'Thorne', 'Wisp', 'Orla', 'Drevin',
 ];
-const PERSONALITIES: PersonalityId[] = ['aggressive', 'sniper', 'opportunist'];
+const PERSONALITIES: PersonalityId[] = ['aggressive', 'sniper', 'runeHunter'];
 /** Credit window: a lava death within this many seconds of a hit counts as a kill for the hitter. */
 const KILL_CREDIT_WINDOW = 7;
 
@@ -43,6 +57,8 @@ export class World {
   readonly arena = new Arena();
   readonly warlocks: Warlock[] = [];
   readonly projectiles: Projectile[] = [];
+  readonly walls: Wall[] = [];
+  readonly runes: Rune[] = [];
   readonly humanId: number;
   readonly brains = new Map<number, BotBrain>();
 
@@ -53,8 +69,9 @@ export class World {
   winnerId = -1;
 
   private events: GameEvent[] = [];
-  private nextProjId = 1;
+  private nextId = 1;
   private deathsSoFar = 0;
+  private nextRuneAt = RUNES.firstAt;
 
   constructor(opts: WorldOptions) {
     this.rng = new Rng(opts.seed);
@@ -66,12 +83,17 @@ export class World {
       const a = angleOff + (i / n) * Math.PI * 2;
       const r = WARLOCK.spawnRadius + this.rng.range(-0.8, 0.8);
       const isPlayer = i === opts.humanId;
+      const personality = PERSONALITIES[i % PERSONALITIES.length]!;
+      const cooldowns = {} as Record<SpellId, number>;
+      for (const s of SPELL_IDS) cooldowns[s] = 1 + this.rng.range(0, 1.5);
+      cooldowns.fireball = 0.4 + this.rng.range(0, 0.6);
       const w: Warlock = {
         id: i,
         name: isPlayer ? 'You' : names[i % names.length]!,
         colorIndex: i,
         isPlayer,
-        personality: PERSONALITIES[i % PERSONALITIES.length]!,
+        personality,
+        loadout: isPlayer ? (opts.humanLoadout ?? [...SPELL_IDS]) : loadoutFor(personality, this.rng),
         pos: v2(Math.cos(a) * r, Math.sin(a) * r),
         prevPos: v2(Math.cos(a) * r, Math.sin(a) * r),
         walkVel: v2(),
@@ -89,11 +111,16 @@ export class World {
         lavaTime: 0,
         lastHitBy: -1,
         lastHitTime: -99,
-        cooldowns: { fireball: 0.4 + this.rng.range(0, 0.6), blink: 1.5 },
+        cooldowns,
         castLock: 0,
         lastCastTime: -99,
+        chargeTime: 0,
+        chargeDirX: 1,
+        chargeDirY: 0,
+        buffs: { haste: 0, power: 0, ward: 0 },
         kills: 0,
         damageDealt: 0,
+        runesTaken: 0,
         placement: 0,
       };
       this.warlocks.push(w);
@@ -124,7 +151,7 @@ export class World {
 
   spawnProjectile(a: SpawnProjectileArgs): Projectile {
     const p: Projectile = {
-      id: this.nextProjId++,
+      id: this.nextId++,
       kind: a.kind,
       ownerId: a.ownerId,
       pos: v2(a.x, a.y),
@@ -137,17 +164,37 @@ export class World {
       knockback: a.knockback,
       alive: true,
       bornTime: this.time,
+      targetId: -1,
+      turnRate: 0,
+      reflections: 0,
     };
     this.projectiles.push(p);
     return p;
   }
 
-  /** Damage + knockback. Knockback scales with total damage already taken. */
-  applyHit(target: Warlock, sourceId: number, dirX: number, dirY: number, damage: number, knockback: number): void {
+  spawnWall(ownerId: number, x: number, y: number, nx: number, ny: number, halfLen: number, duration: number): Wall {
+    const w: Wall = { id: this.nextId++, ownerId, x, y, nx, ny, halfLen, born: this.time, expires: this.time + duration };
+    this.walls.push(w);
+    this.emit({ type: 'wallSpawn', t: this.time, wallId: w.id, ownerId });
+    return w;
+  }
+
+  /**
+   * Damage + knockback. Knockback scales with total damage already taken and with buffs.
+   * `cause` identifies the spell for presentation.
+   */
+  applyHit(target: Warlock, sourceId: number, dirX: number, dirY: number, damage: number, knockback: number, cause: SpellId | 'slam' = 'fireball'): void {
     if (!target.alive) return;
+    const src = sourceId >= 0 ? this.warlocks[sourceId] : undefined;
+    let kbMul = 1;
+    if (src && src.buffs.power > 0 && cause !== 'slam') kbMul *= RUNES.power.knockbackMul;
+    if (target.buffs.ward > 0) {
+      kbMul *= RUNES.ward.knockbackMul;
+      damage *= RUNES.ward.damageMul;
+    }
     target.hp -= damage;
     target.damageTaken += damage;
-    const impulse = knockback * (1 + target.damageTaken * WARLOCK.knockbackScale);
+    const impulse = knockback * kbMul * (1 + target.damageTaken * WARLOCK.knockbackScale);
     target.knockVel.x += dirX * impulse;
     target.knockVel.y += dirY * impulse;
     target.tumble = Math.max(target.tumble, WARLOCK.tumbleBase + impulse * WARLOCK.tumblePerImpulse);
@@ -155,11 +202,35 @@ export class World {
     if (sourceId !== target.id && sourceId >= 0) {
       target.lastHitBy = sourceId;
       target.lastHitTime = this.time;
-      const src = this.warlocks[sourceId];
       if (src) src.damageDealt += damage;
     }
-    this.emit({ type: 'hit', t: this.time, targetId: target.id, sourceId, x: target.pos.x, y: target.pos.y, dirX, dirY, damage, impulse });
+    this.emit({ type: 'hit', t: this.time, targetId: target.id, sourceId, cause, x: target.pos.x, y: target.pos.y, dirX, dirY, damage, impulse });
+    this.checkLaunch(target, sourceId, impulse);
     if (target.hp <= 0) this.kill(target, 'blast');
+  }
+
+  /** Predict where a knocked-back warlock will stop; emits 'launch' for strong hits. */
+  predictStop(w: Warlock): { x: number; y: number } {
+    const kv = Math.hypot(w.knockVel.x, w.knockVel.y);
+    if (kv < 1e-3) return { x: w.pos.x, y: w.pos.y };
+    const k1 = WARLOCK.tumbleFriction;
+    const T = w.tumble;
+    const d1 = (kv / k1) * (1 - Math.exp(-k1 * T));
+    const v2_ = kv * Math.exp(-k1 * T);
+    const d = d1 + v2_ / WARLOCK.friction;
+    return { x: w.pos.x + (w.knockVel.x / kv) * d, y: w.pos.y + (w.knockVel.y / kv) * d };
+  }
+
+  private checkLaunch(w: Warlock, sourceId: number, impulse: number): void {
+    const stop = this.predictStop(w);
+    const ringOut = Math.hypot(stop.x, stop.y) > this.arena.groundRadius + WARLOCK.radius * 0.5;
+    if (impulse >= LAUNCH_IMPULSE || ringOut) {
+      const kv = Math.hypot(w.knockVel.x, w.knockVel.y) || 1;
+      this.emit({
+        type: 'launch', t: this.time, id: w.id, sourceId, ringOut, impulse,
+        x: w.pos.x, y: w.pos.y, dirX: w.knockVel.x / kv, dirY: w.knockVel.y / kv,
+      });
+    }
   }
 
   /** Advance the simulation by one fixed step. `inputs` maps warlock id → input (human only). */
@@ -191,53 +262,67 @@ export class World {
       let input: PlayerInput;
       if (w.isPlayer) input = inputs.get(w.id) ?? emptyInput();
       else input = this.brains.get(w.id)!.think(this, w, dt);
-      if (!fighting) {
-        input = { ...input, moveX: 0, moveY: 0, cast: null };
-      }
+      if (!fighting) input = { ...input, moveX: 0, moveY: 0, cast: null };
       resolved.set(w.id, input);
     }
 
-    // 2. Spells
+    // 2. Buff timers + spells
     for (const w of this.warlocks) {
       if (!w.alive) continue;
+      w.buffs.haste = Math.max(0, w.buffs.haste - dt);
+      w.buffs.power = Math.max(0, w.buffs.power - dt);
+      w.buffs.ward = Math.max(0, w.buffs.ward - dt);
       for (const id of SPELL_IDS) w.cooldowns[id] = Math.max(0, w.cooldowns[id] - dt);
       w.castLock = Math.max(0, w.castLock - dt);
       const input = resolved.get(w.id)!;
-      if (input.cast && w.castLock <= 0 && w.cooldowns[input.cast] <= 0 && (w.tumble <= 0 || input.cast === 'blink')) {
-        const def = SPELL_REGISTRY[input.cast];
+      const s = input.cast;
+      if (s && this.canCast(w, s)) {
+        const def = SPELL_REGISTRY[s];
         if (def.cast(this, w, input.aimX, input.aimY)) {
-          w.cooldowns[input.cast] = def.cooldown;
+          w.cooldowns[s] = def.cooldown;
           w.castLock = def.castLock;
           w.lastCastTime = this.time;
         }
       }
     }
 
-    // 3. Movement + collisions
+    // 3. Movement + charge contacts + collisions
     for (const w of this.warlocks) {
       if (!w.alive) continue;
-      integrateWarlock(w, resolved.get(w.id)!, dt, w.inLava);
+      const wasCharging = w.chargeTime > 0;
+      const speedMul = w.buffs.haste > 0 ? RUNES.haste.speedMul : 1;
+      integrateWarlock(w, resolved.get(w.id)!, dt, w.inLava, speedMul, SPELLS.charge.speed);
+      if (wasCharging && w.chargeTime === 0) this.emit({ type: 'chargeEnd', t: this.time, id: w.id });
     }
+    this.chargeContacts();
     resolveWarlockCollisions(this.warlocks, (src, dst, imp) => {
-      dst.tumble = Math.max(dst.tumble, WARLOCK.tumbleBase + imp * WARLOCK.tumblePerImpulse);
-      dst.tumbleMax = dst.tumble;
       // Chain credit: whoever launched the slammer gets credit for the victim.
       const credit = src.lastHitBy >= 0 && this.time - src.lastHitTime < 2 ? src.lastHitBy : src.id;
+      dst.tumble = Math.max(dst.tumble, WARLOCK.tumbleBase + imp * WARLOCK.tumblePerImpulse);
+      dst.tumbleMax = dst.tumble;
       if (credit !== dst.id) {
         dst.lastHitBy = credit;
         dst.lastHitTime = this.time;
       }
+      const dx = dst.pos.x - src.pos.x;
+      const dy = dst.pos.y - src.pos.y;
+      const dl = Math.hypot(dx, dy) || 1;
       this.emit({
-        type: 'hit', t: this.time, targetId: dst.id, sourceId: credit,
+        type: 'hit', t: this.time, targetId: dst.id, sourceId: credit, cause: 'slam',
         x: (src.pos.x + dst.pos.x) / 2, y: (src.pos.y + dst.pos.y) / 2,
-        dirX: dst.pos.x - src.pos.x, dirY: dst.pos.y - src.pos.y, damage: 0, impulse: imp,
+        dirX: dx / dl, dirY: dy / dl, damage: 0, impulse: imp,
       });
+      this.checkLaunch(dst, credit, imp);
     });
 
-    // 4. Projectiles
+    // 4. Projectiles + walls
     this.stepProjectiles(dt);
+    for (let i = this.walls.length - 1; i >= 0; i--) if (this.time >= this.walls[i]!.expires) this.walls.splice(i, 1);
 
-    // 5. Lava
+    // 5. Runes
+    if (fighting) this.stepRunes();
+
+    // 6. Lava
     for (const w of this.warlocks) {
       if (!w.alive) continue;
       const onGround = this.arena.isOnGround(w.pos.x, w.pos.y);
@@ -257,24 +342,132 @@ export class World {
       }
     }
 
-    // 6. Arena
+    // 7. Arena
     if (fighting) {
       for (const [kind, ring] of this.arena.update(this.fightTime, this.time)) {
         this.emit({ type: kind === 'warn' ? 'ringWarn' : 'ringCollapse', t: this.time, ring });
       }
+      // Runes on collapsed ground sink.
+      for (let i = this.runes.length - 1; i >= 0; i--) {
+        const r = this.runes[i]!;
+        if (!this.arena.isOnGround(r.x, r.y) || this.time - r.born > RUNES.lifetime) this.runes.splice(i, 1);
+      }
     }
 
-    // 7. Round end
+    // 8. Round end
     if (fighting) {
       const alive = this.aliveCount;
       if (alive <= 1 || this.fightTime >= ROUND.duration) this.endRound();
     }
   }
 
+  canCast(w: Warlock, s: SpellId): boolean {
+    if (!w.alive || w.castLock > 0 || w.cooldowns[s] > 0 || w.chargeTime > 0) return false;
+    if (!w.loadout.includes(s)) return false;
+    // Only escape tools work mid-tumble.
+    if (w.tumble > 0 && s !== 'blink' && s !== 'charge') return false;
+    return true;
+  }
+
+  private chargeContacts(): void {
+    const T = SPELLS.charge;
+    const reach = WARLOCK.radius * 2 + T.reach;
+    for (const c of this.warlocks) {
+      if (!c.alive || c.chargeTime <= 0) continue;
+      for (const w of this.warlocks) {
+        if (w === c || !w.alive) continue;
+        const dx = w.pos.x - c.pos.x;
+        const dy = w.pos.y - c.pos.y;
+        const d = Math.hypot(dx, dy);
+        if (d > reach) continue;
+        const nx = d > 1e-4 ? dx / d : c.chargeDirX;
+        const ny = d > 1e-4 ? dy / d : c.chargeDirY;
+        let kx = c.chargeDirX * 0.6 + nx * 0.4;
+        let ky = c.chargeDirY * 0.6 + ny * 0.4;
+        const kl = Math.hypot(kx, ky) || 1;
+        kx /= kl;
+        ky /= kl;
+        if (w.chargeTime > 0) {
+          // Head-on charges cancel out and bounce both.
+          w.chargeTime = 0;
+          c.chargeTime = 0;
+          this.applyHit(w, c.id, nx, ny, T.damage * 0.5, T.knockback * 0.6, 'charge');
+          this.applyHit(c, w.id, -nx, -ny, T.damage * 0.5, T.knockback * 0.6, 'charge');
+        } else {
+          this.applyHit(w, c.id, kx, ky, T.damage, T.knockback, 'charge');
+          c.chargeTime = 0;
+          c.walkVel.x = -c.chargeDirX * 2;
+          c.walkVel.y = -c.chargeDirY * 2;
+        }
+        this.emit({ type: 'chargeEnd', t: this.time, id: c.id });
+        break;
+      }
+    }
+  }
+
+  private stepRunes(): void {
+    if (this.fightTime >= this.nextRuneAt) {
+      this.nextRuneAt += RUNES.interval * this.rng.range(0.8, 1.2);
+      if (this.runes.length < RUNES.maxActive) {
+        const maxR = Math.max(2, this.arena.safeRadius - 2);
+        // Try a few spots away from other runes.
+        for (let attempt = 0; attempt < 8; attempt++) {
+          const a = this.rng.range(0, Math.PI * 2);
+          const r = Math.sqrt(this.rng.next()) * maxR;
+          const x = Math.cos(a) * r;
+          const y = Math.sin(a) * r;
+          if (this.runes.some((o) => Math.hypot(o.x - x, o.y - y) < 4)) continue;
+          const kind = this.rng.pick(RUNE_KINDS);
+          const rune: Rune = { id: this.nextId++, kind, x, y, born: this.time };
+          this.runes.push(rune);
+          this.emit({ type: 'runeSpawn', t: this.time, runeId: rune.id, kind, x, y });
+          break;
+        }
+      }
+    }
+    const pr = RUNES.pickupRadius + WARLOCK.radius;
+    for (let i = this.runes.length - 1; i >= 0; i--) {
+      const r = this.runes[i]!;
+      for (const w of this.warlocks) {
+        if (!w.alive || w.inLava) continue;
+        if (Math.hypot(w.pos.x - r.x, w.pos.y - r.y) > pr) continue;
+        this.applyRune(w, r);
+        this.runes.splice(i, 1);
+        break;
+      }
+    }
+  }
+
+  private applyRune(w: Warlock, r: Rune): void {
+    w.runesTaken++;
+    switch (r.kind) {
+      case 'haste':
+        w.buffs.haste = RUNES.haste.duration;
+        break;
+      case 'power':
+        w.buffs.power = RUNES.power.duration;
+        break;
+      case 'ward':
+        w.buffs.ward = RUNES.ward.duration;
+        break;
+      case 'heal':
+        w.hp = Math.min(WARLOCK.maxHp, w.hp + RUNES.heal.hp);
+        w.damageTaken = Math.max(0, w.damageTaken - RUNES.heal.damageTakenReduce);
+        break;
+    }
+    this.emit({ type: 'runePickup', t: this.time, runeId: r.id, kind: r.kind, id: w.id, x: r.x, y: r.y });
+  }
+
   private stepProjectiles(dt: number): void {
     const ps = this.projectiles;
     for (const p of ps) {
       if (!p.alive) continue;
+      const owner = this.warlocks[p.ownerId];
+      if (p.kind === 'hook' && (!owner || !owner.alive)) {
+        this.endProjectile(p, 'expire');
+        continue;
+      }
+      if (p.kind === 'homing') this.steerHoming(p, dt);
       p.pos.x += p.vel.x * dt;
       p.pos.y += p.vel.y * dt;
       p.traveled += Math.hypot(p.vel.x, p.vel.y) * dt;
@@ -282,26 +475,39 @@ export class World {
         this.endProjectile(p, 'expire');
         continue;
       }
+      if (this.reflectOffWalls(p)) continue;
       for (const w of this.warlocks) {
         if (!w.alive || w.id === p.ownerId) continue;
         const rr = p.radius + WARLOCK.radius;
         const dx = w.pos.x - p.pos.x;
         const dy = w.pos.y - p.pos.y;
-        if (dx * dx + dy * dy <= rr * rr) {
-          const sp = Math.hypot(p.vel.x, p.vel.y) || 1;
-          this.applyHit(w, p.ownerId, p.vel.x / sp, p.vel.y / sp, p.damage, p.knockback);
-          this.endProjectile(p, 'hit');
+        if (dx * dx + dy * dy > rr * rr) continue;
+        if (w.chargeTime > 0) {
+          this.endProjectile(p, 'blocked');
           break;
         }
+        if (p.kind === 'hook') {
+          // Yank toward the caster.
+          const o = this.warlocks[p.ownerId]!;
+          const ox = o.pos.x - w.pos.x;
+          const oy = o.pos.y - w.pos.y;
+          const ol = Math.hypot(ox, oy) || 1;
+          this.applyHit(w, p.ownerId, ox / ol, oy / ol, p.damage, p.knockback, 'hook');
+        } else {
+          const sp = Math.hypot(p.vel.x, p.vel.y) || 1;
+          this.applyHit(w, p.ownerId, p.vel.x / sp, p.vel.y / sp, p.damage, p.knockback, p.kind);
+        }
+        this.endProjectile(p, 'hit');
+        break;
       }
     }
-    // Projectile clashes: opposing fireballs annihilate.
+    // Projectile clashes: opposing fireballs / missiles annihilate (hooks pass through).
     for (let i = 0; i < ps.length; i++) {
       const a = ps[i]!;
-      if (!a.alive) continue;
+      if (!a.alive || a.kind === 'hook') continue;
       for (let j = i + 1; j < ps.length; j++) {
         const b = ps[j]!;
-        if (!b.alive || b.ownerId === a.ownerId) continue;
+        if (!b.alive || b.kind === 'hook' || b.ownerId === a.ownerId) continue;
         const rr = a.radius + b.radius;
         const dx = a.pos.x - b.pos.x;
         const dy = a.pos.y - b.pos.y;
@@ -312,21 +518,85 @@ export class World {
         }
       }
     }
-    // Compact.
     let k = 0;
     for (const p of ps) if (p.alive) ps[k++] = p;
     ps.length = k;
   }
 
-  private endProjectile(p: Projectile, reason: 'hit' | 'expire' | 'clash'): void {
+  private steerHoming(p: Projectile, dt: number): void {
+    const t = p.targetId >= 0 ? this.warlocks[p.targetId] : undefined;
+    if (!t || !t.alive) return;
+    const want = Math.atan2(t.pos.y - p.pos.y, t.pos.x - p.pos.x);
+    const cur = Math.atan2(p.vel.y, p.vel.x);
+    let d = want - cur;
+    while (d > Math.PI) d -= Math.PI * 2;
+    while (d < -Math.PI) d += Math.PI * 2;
+    const step = Math.max(-p.turnRate * dt, Math.min(p.turnRate * dt, d));
+    const sp = Math.hypot(p.vel.x, p.vel.y);
+    p.vel.x = Math.cos(cur + step) * sp;
+    p.vel.y = Math.sin(cur + step) * sp;
+  }
+
+  /** Bounce a projectile off any wall it crossed this step. Returns true if the projectile ended. */
+  private reflectOffWalls(p: Projectile): boolean {
+    for (const w of this.walls) {
+      if (w.ownerId === p.ownerId && p.reflections === 0) continue; // own shots pass through own wall
+      const d0 = (p.prevPos.x - w.x) * w.nx + (p.prevPos.y - w.y) * w.ny;
+      const d1 = (p.pos.x - w.x) * w.nx + (p.pos.y - w.y) * w.ny;
+      const crossed = (d0 > 0) !== (d1 > 0) || Math.abs(d1) < p.radius;
+      if (!crossed) continue;
+      const vn = p.vel.x * w.nx + p.vel.y * w.ny;
+      const approaching = d0 > 0 ? vn < 0 : vn > 0;
+      if (!approaching) continue;
+      // Tangent coordinate along the wall.
+      const tx = -w.ny;
+      const ty = w.nx;
+      const along = (p.pos.x - w.x) * tx + (p.pos.y - w.y) * ty;
+      if (Math.abs(along) > w.halfLen + p.radius) continue;
+      if (p.kind === 'hook') {
+        this.endProjectile(p, 'blocked');
+        return true;
+      }
+      p.vel.x -= 2 * vn * w.nx;
+      p.vel.y -= 2 * vn * w.ny;
+      const side = d0 > 0 ? 1 : -1;
+      const push = side * (p.radius + 0.05) - d1;
+      p.pos.x += w.nx * push;
+      p.pos.y += w.ny * push;
+      p.ownerId = w.ownerId;
+      p.reflections++;
+      p.traveled = Math.max(0, p.traveled - 6); // reflected shots get a little extra range
+      if (p.kind === 'homing') p.targetId = this.nearestEnemy(w.ownerId, p.pos.x, p.pos.y);
+      this.emit({ type: 'reflect', t: this.time, projId: p.id, wallId: w.id, x: p.pos.x, y: p.pos.y });
+      return false;
+    }
+    return false;
+  }
+
+  nearestEnemy(ofId: number, x: number, y: number): number {
+    let best = -1;
+    let bd = Infinity;
+    for (const w of this.warlocks) {
+      if (!w.alive || w.id === ofId) continue;
+      const d = Math.hypot(w.pos.x - x, w.pos.y - y);
+      if (d < bd) {
+        bd = d;
+        best = w.id;
+      }
+    }
+    return best;
+  }
+
+  private endProjectile(p: Projectile, reason: 'hit' | 'expire' | 'clash' | 'blocked'): void {
     p.alive = false;
-    this.emit({ type: 'projectileEnd', t: this.time, projId: p.id, x: p.pos.x, y: p.pos.y, reason });
+    this.emit({ type: 'projectileEnd', t: this.time, projId: p.id, kind: p.kind, x: p.pos.x, y: p.pos.y, reason });
   }
 
   private kill(w: Warlock, cause: 'lava' | 'blast'): void {
     if (!w.alive) return;
     w.alive = false;
     w.hp = 0;
+    w.chargeTime = 0;
     w.deathTime = this.time;
     w.deathCause = cause;
     this.deathsSoFar++;
@@ -338,7 +608,6 @@ export class World {
 
   private endRound(): void {
     this.phase = 'over';
-    // Survivors ranked by hp.
     const alive = this.warlocks.filter((w) => w.alive).sort((a, b) => b.hp - a.hp);
     alive.forEach((w, i) => (w.placement = i + 1));
     this.winnerId = alive[0]?.id ?? -1;
