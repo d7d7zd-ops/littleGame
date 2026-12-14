@@ -2,15 +2,16 @@ import { SPELLS, WARLOCK } from '../config';
 import { normInto, v2 } from '../math/vec2';
 import type { SpellDef } from './types';
 
-const T = SPELLS.homing;
+const B = SPELLS.homing;
 const dir = v2();
 
 /** Homing missile: slow arcane orb that locks onto the enemy nearest the aim point and curves after it. */
 export const homing: SpellDef = {
   id: 'homing',
-  cooldown: T.cooldown,
+  cooldown: B.cooldown,
   castLock: 0.2,
   cast(world, caster, aimX, aimY) {
+    const T = world.spellStats(caster, 'homing');
     if (normInto(dir, aimX - caster.pos.x, aimY - caster.pos.y) < 1e-3) {
       dir.x = Math.cos(caster.facing);
       dir.y = Math.sin(caster.facing);

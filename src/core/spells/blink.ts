@@ -2,14 +2,15 @@ import { SPELLS } from '../config';
 import { normInto, v2 } from '../math/vec2';
 import type { SpellDef } from './types';
 
-const T = SPELLS.blink;
+const B = SPELLS.blink;
 const dir = v2();
 
 export const blink: SpellDef = {
   id: 'blink',
-  cooldown: T.cooldown,
+  cooldown: B.cooldown,
   castLock: 0.1,
   cast(world, caster, aimX, aimY) {
+    const T = world.spellStats(caster, 'blink');
     const want = normInto(dir, aimX - caster.pos.x, aimY - caster.pos.y);
     if (want < 0.3) return false;
     const d = Math.min(want, T.range);

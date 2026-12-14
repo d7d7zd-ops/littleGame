@@ -22,6 +22,9 @@ async function boot(): Promise<void> {
   // Debug hooks for automated screenshots / QA (harmless in production).
   (window as unknown as { __wb: unknown }).__wb = {
     game,
+    skip: () => game.skipToNextScreen(),
+    buy: (item: Parameters<Game['debugBuy']>[0]) => game.debugBuy(item),
+    next: () => game.debugNext(),
     advance(seconds: number, fps = 30) {
       const dt = 1 / fps;
       for (let t = 0; t < seconds; t += dt) game.frame(dt, false);

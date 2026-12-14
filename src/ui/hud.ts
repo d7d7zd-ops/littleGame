@@ -1,5 +1,5 @@
 import type { GameEvent } from '../core/events';
-import { RUNES, SPELLS, WARLOCK, ROUND } from '../core/config';
+import { MATCH, RUNES, WARLOCK, ROUND } from '../core/config';
 import type { RuneKind, SpellId } from '../core/types';
 import { SPELL_KEY_LABEL } from '../input/Input';
 
@@ -55,15 +55,27 @@ export class Hud {
   private toastUntil = 0;
   private lastCount = -1;
   private now = 0;
+  private readonly roundPill: HTMLDivElement;
+  private readonly goldPill: HTMLDivElement;
+  private readonly skip: HTMLButtonElement;
+  private gold = 0;
   private names: string[] = [];
   private colors: string[] = [];
 
-  constructor(parent: HTMLElement, private readonly colorOf: (i: number) => string) {
+  constructor(parent: HTMLElement, private readonly colorOf: (i: number) => string, onSkip: () => void = () => {}) {
     this.root = el('div', 'hud');
     const top = el('div', 'hud-top');
     this.alive = el('div', 'hud-alive');
     this.timer = el('div', 'hud-timer');
-    top.append(this.alive, this.timer);
+    this.roundPill = el('div', 'hud-round');
+    this.goldPill = el('div', 'hud-gold');
+    top.append(this.roundPill, this.alive, this.timer, this.goldPill);
+    this.skip = el('button', 'hud-skip', 'SKIP ROUND ▸');
+    this.skip.addEventListener('click', (e) => {
+      e.stopPropagation();
+      onSkip();
+      this.skip.classList.remove('show');
+    });
 
     this.feed = el('div', 'hud-feed');
 
@@ -95,7 +107,7 @@ export class Hud {
 
     this.highlight = el('div', 'hud-highlight');
 
-    this.root.append(top, this.feed, center, this.toast, this.highlight, this.bottom);
+    this.root.append(top, this.feed, center, this.toast, this.highlight, this.bottom, this.skip);
     parent.appendChild(this.root);
   }
 
@@ -119,7 +131,28 @@ export class Hud {
     return { root, sweep, num };
   }
 
+  /** Match context for the top bar (hidden in attract mode until set). */
+  setMatchInfo(round: number, rounds: number, gold: number): void {
+    this.roundPill.textContent = `ROUND ${round}/${rounds}`;
+    this.gold = gold;
+    this.goldPill.textContent = `${gold} G`;
+    this.roundPill.style.display = '';
+    this.goldPill.style.display = '';
+  }
+
+  private addGold(n: number): void {
+    this.gold += n;
+    this.goldPill.textContent = `${this.gold} G`;
+    this.goldPill.classList.remove('bump');
+    void this.goldPill.offsetWidth;
+    this.goldPill.classList.add('bump');
+  }
+
   attach(world: World): void {
+    this.roundPill.style.display = 'none';
+    this.bottom.style.opacity = '1';
+    this.goldPill.style.display = 'none';
+    this.skip.classList.remove('show');
     this.names = world.warlocks.map((w) => w.name);
     this.colors = world.warlocks.map((w) => this.colorOf(w.colorIndex));
     this.feed.replaceChildren();
@@ -130,6 +163,13 @@ export class Hud {
     if (me) {
       for (const s of me.loadout) {
         const slot = this.makeSlot(s, SPELL_KEY_LABEL[s], SPELL_NAMES[s]);
+        const lv = me.levels[s];
+        const total = lv.cd + lv.power + lv.range;
+        if (total > 0) {
+          const pips = el('div', 'spell-pips', '◆'.repeat(Math.min(9, total)));
+          pips.title = `Cooldown ${lv.cd} · Power ${lv.power} · Range ${lv.range}`;
+          slot.root.querySelector('.spell-icon')!.appendChild(pips);
+        }
         this.slots.set(s, slot);
         this.spells.appendChild(slot.root);
       }
@@ -166,6 +206,8 @@ export class Hud {
   handleEvents(events: readonly GameEvent[], world: World): void {
     for (const e of events) {
       if (e.type === 'roundStart') this.showBanner('BRAWL!', '', 0.9, 'pop');
+      if (e.type === 'roundEnd') this.skip.classList.remove('show');
+      if (e.type === 'runePickup' && e.id === world.humanId && this.goldPill.style.display !== 'none') this.addGold(MATCH.goldPerRune);
       if (e.type === 'runePickup' && e.id === world.humanId) {
         this.showToast(`${RUNE_NAMES[e.kind]} RUNE!`, 1.4);
         this.toast.classList.add(`rune-${e.kind}`);
@@ -189,8 +231,10 @@ export class Hud {
         if (e.id === world.humanId) {
           const place = world.warlocks[e.id]!.placement;
           this.showBanner('ELIMINATED', `#${place} of ${world.warlocks.length}`, 2.8, 'bad');
+          this.skip.classList.add('show');
         } else if (e.killerId === world.humanId && world.humanId >= 0) {
-          this.showToast(e.cause === 'lava' ? 'KNOCKOUT!' : 'BLASTED!', 1.2);
+          this.showToast(`${e.cause === 'lava' ? 'KNOCKOUT!' : 'BLASTED!'}  +${MATCH.goldPerKill} G`, 1.2);
+          if (this.goldPill.style.display !== 'none') this.addGold(MATCH.goldPerKill);
         }
       }
     }
@@ -227,7 +271,7 @@ export class Hud {
       this.kbText.textContent = `+${kb}% KNOCKBACK`;
       this.kbText.classList.toggle('hot', kb >= 40);
       this.bottom.classList.toggle('burning', me.inLava);
-      for (const [s, slot] of this.slots) this.setSlot(slot, me.cooldowns[s], SPELLS[s].cooldown);
+      for (const [s, slot] of this.slots) this.setSlot(slot, me.cooldowns[s], world.spellStats(me, s).cooldown);
       for (const k of ['haste', 'power', 'ward'] as const) {
         const left = me.buffs[k];
         const b = this.buffEls[k];

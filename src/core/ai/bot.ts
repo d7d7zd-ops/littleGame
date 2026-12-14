@@ -1,4 +1,4 @@
-import { RUNES, SPELLS, WARLOCK } from '../config';
+import { RUNES, WARLOCK } from '../config';
 import type { Rng } from '../rng';
 import type { PersonalityId, PlayerInput, Projectile, SpellId, Warlock } from '../types';
 import type { World } from '../world';
@@ -174,7 +174,7 @@ export class BotBrain {
       const inward = { x: -me.pos.x / (r || 1), y: -me.pos.y / (r || 1) };
       if (rng.next() < 0.3 * this.skill) {
         if (this.ready(world, me, 'blink')) {
-          const back = Math.max(0, Math.min(r - 1, SPELLS.blink.range));
+          const back = Math.max(0, Math.min(r - 1, world.spellStats(me, 'blink').range));
           o.cast = 'blink';
           o.aimX = me.pos.x + inward.x * back;
           o.aimY = me.pos.y + inward.y * back;
@@ -216,7 +216,8 @@ export class BotBrain {
     if (this.ready(world, me, 'charge') && d < 5.5) {
       const dx = (target.pos.x - me.pos.x) / d;
       const dy = (target.pos.y - me.pos.y) / d;
-      const reach = SPELLS.charge.speed * SPELLS.charge.duration;
+      const cs = world.spellStats(me, 'charge');
+      const reach = cs.speed * cs.duration;
       const endR = Math.hypot(me.pos.x + dx * Math.min(reach, d + 1), me.pos.y + dy * Math.min(reach, d + 1));
       const outward = (target.pos.x * dx + target.pos.y * dy) / Math.max(1, tr);
       if (endR < ground - 1 && (outward > 0.2 || edgeness > 0.6) && rng.next() < 0.08 + p.aggression * 0.12) {
@@ -228,8 +229,9 @@ export class BotBrain {
     }
 
     // Hook: mid range; drag a target off safety into my combo range.
-    if (this.ready(world, me, 'hook') && d > 5 && d < SPELLS.hook.range * 0.9 && rng.next() < 0.03 + p.aggression * 0.05) {
-      this.aimLead(me, target, SPELLS.hook.speed, o);
+    const hk = world.spellStats(me, 'hook');
+    if (this.ready(world, me, 'hook') && d > 5 && d < hk.range * 0.9 && rng.next() < 0.03 + p.aggression * 0.05) {
+      this.aimLead(me, target, hk.speed, o);
       o.cast = 'hook';
       return;
     }
@@ -243,7 +245,7 @@ export class BotBrain {
     }
 
     // Fireball.
-    const fb = SPELLS.fireball;
+    const fb = world.spellStats(me, 'fireball');
     if (this.ready(world, me, 'fireball') && d < fb.range * 0.85) {
       if (this.fireDelay <= -1) this.fireDelay = p.fireHesitation * rng.range(0.5, 1.5);
       if (this.fireDelay <= 0) {

@@ -10,6 +10,9 @@ export class CameraRig {
   private time = 0;
   /** Debug/cinematic zoom multiplier (1 = gameplay framing). */
   zoom = 1;
+  /** Slow cinematic orbit around the focus (shop / results backdrop). */
+  orbit = false;
+  private azimuth = 0;
 
   constructor(aspect: number) {
     this.camera = new THREE.PerspectiveCamera(36, aspect, 0.5, 400);
@@ -28,6 +31,7 @@ export class CameraRig {
   /** Jump instantly (new round). */
   snap(x: number, z: number, groundRadius: number): void {
     this.focus.set(x, 0, z);
+    this.azimuth = 0;
     this.dist = this.distFor(groundRadius);
     this.place();
   }
@@ -46,13 +50,22 @@ export class CameraRig {
     const want = this.distFor(groundRadius);
     this.dist += (want - this.dist) * (1 - Math.exp(-dt * 1.2));
     this.trauma = Math.max(0, this.trauma - dt * 1.6);
+    if (this.orbit) this.azimuth += dt * 0.12;
+    else {
+      // Ease back to the gameplay angle along the shortest arc.
+      let a = this.azimuth % (Math.PI * 2);
+      if (a > Math.PI) a -= Math.PI * 2;
+      if (a < -Math.PI) a += Math.PI * 2;
+      this.azimuth = a * Math.exp(-dt * 4);
+    }
     this.place();
   }
 
   private place(): void {
     const tilt = THREE.MathUtils.degToRad(this.tiltDeg);
     const cam = this.camera;
-    cam.position.set(this.focus.x, Math.sin(tilt) * this.dist, this.focus.z + Math.cos(tilt) * this.dist);
+    const h = Math.cos(tilt) * this.dist;
+    cam.position.set(this.focus.x + Math.sin(this.azimuth) * h, Math.sin(tilt) * this.dist, this.focus.z + Math.cos(this.azimuth) * h);
     cam.lookAt(this.focus.x, 0, this.focus.z);
     if (this.trauma > 0) {
       const s = this.trauma * this.trauma;

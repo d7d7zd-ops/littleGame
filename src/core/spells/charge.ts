@@ -2,15 +2,16 @@ import { SPELLS } from '../config';
 import { normInto, v2 } from '../math/vec2';
 import type { SpellDef } from './types';
 
-const T = SPELLS.charge;
+const B = SPELLS.charge;
 const dir = v2();
 
 /** Shield charge: a short unstoppable dash that blocks projectiles and bowls over the first warlock hit. */
 export const charge: SpellDef = {
   id: 'charge',
-  cooldown: T.cooldown,
-  castLock: T.duration,
+  cooldown: B.cooldown,
+  castLock: B.duration,
   cast(world, caster, aimX, aimY) {
+    const T = world.spellStats(caster, 'charge');
     if (normInto(dir, aimX - caster.pos.x, aimY - caster.pos.y) < 1e-3) {
       dir.x = Math.cos(caster.facing);
       dir.y = Math.sin(caster.facing);

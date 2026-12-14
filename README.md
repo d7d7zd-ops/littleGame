@@ -14,5 +14,6 @@ npm run build      # production bundle in dist/
 Debug URL flags: `?bots=1` (spectate an all-bot match), `?seed=123`, `?q=low|medium|high`, `?hud=0`, `?manual=1` (no rAF loop; drive with `window.__wb.advance(seconds)`).
 
 Visual self-check: `npm run build && npx vite preview` then `npm run shots` (writes PNGs to `shots/`).
+End-to-end match flow (menu → 5 rounds with shop → results → pause): `npm run flow`.
 
 Controls: WASD move, mouse aim, LMB fireball, RMB/F grip hook, Space/Shift blink, Q seeker, E shield rush, R mirror wall.

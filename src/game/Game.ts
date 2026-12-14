@@ -1,5 +1,7 @@
 import { DT } from '../core/config';
+import { Match } from '../core/match';
 import { emptyInput, type PlayerInput } from '../core/types';
+import type { ShopItem } from '../core/upgrades';
 import { World } from '../core/world';
 import { Input } from '../input/Input';
 import { platform } from '../platform/crazygames';
@@ -7,34 +9,53 @@ import { GameView } from '../render/GameView';
 import { teamHex } from '../render/palette';
 import type { Quality } from '../render/Renderer';
 import { Hud, MenuScreen } from '../ui/hud';
+import { PauseScreen } from '../ui/pause';
+import { ResultsScreen } from '../ui/results';
+import { ShopScreen } from '../ui/shop';
 import { HighlightDirector, type Highlight } from './Highlights';
 
-export type AppState = 'menu' | 'playing';
+/**
+ * menu     – title screen over an attract-mode bot brawl
+ * round    – a match round is being played
+ * roundEnd – round finished, banner showing, sim keeps running briefly
+ * shop     – between rounds: spend gold
+ * results  – match over: champion + stats
+ */
+export type AppState = 'menu' | 'round' | 'roundEnd' | 'shop' | 'results';
 
 export interface GameOptions {
   seed?: number;
-  /** Start straight into an all-bot spectator match (debug / screenshots). */
+  /** Start straight into an all-bot spectator brawl (debug / screenshots). */
   botsOnly: boolean;
   quality?: Quality;
   hud: boolean;
 }
 
-const BOT_COUNT = 9;
+const COMPETITORS = 10;
 const MAX_STEPS = 8;
-/** Seconds after a round ends before the next one starts. */
-const ROUND_GAP = 4.5;
+/** Seconds of the round-end banner before the shop / results open. */
+const ROUND_END_GAP = 3.2;
+/** Attract mode: seconds between finished brawls. */
+const ATTRACT_GAP = 3.5;
+const FAST_FORWARD = 4;
 
 export class Game {
   readonly view: GameView;
   private readonly input: Input;
   private readonly hud: Hud;
   private readonly menu: MenuScreen;
+  private readonly shop: ShopScreen;
+  private readonly results: ResultsScreen;
+  private readonly pause: PauseScreen;
   world!: World;
+  match: Match | null = null;
   state: AppState = 'menu';
   private acc = 0;
   private last = 0;
-  private paused = false;
+  private hidden = false;
   private adPaused = false;
+  private userPaused = false;
+  private fastForward = false;
   timeScale = 1;
   private readonly highlights = new HighlightDirector();
   /** Active slow-motion: real seconds left, total, and target scale. */
@@ -58,53 +79,91 @@ export class Game {
     uiRoot.appendChild(labelRoot);
     this.view = new GameView(canvas, labelRoot, opts.quality ?? 'high');
     this.input = new Input(canvas);
-    this.hud = new Hud(uiRoot, teamHex);
+    this.hud = new Hud(uiRoot, teamHex, () => this.skipRound());
     this.menu = new MenuScreen(uiRoot, () => this.startMatch());
-    this.hud.setVisible(opts.hud);
+    this.shop = new ShopScreen(uiRoot, teamHex, (item) => this.buy(item), () => this.closeShop());
+    this.results = new ResultsScreen(uiRoot, teamHex, () => this.startMatch(), () => this.toMenu());
+    this.pause = new PauseScreen(uiRoot, () => this.setPaused(false), () => this.toMenu());
 
     window.addEventListener('resize', () => this.resize());
     this.resize();
 
     document.addEventListener('visibilitychange', () => {
-      this.paused = document.hidden;
-      if (document.hidden) platform.gameplayStop();
-      else if (this.state === 'playing' && this.world.phase !== 'over') platform.gameplayStart();
+      this.hidden = document.hidden;
+      this.syncGameplayEvent();
     });
     platform.onAdStart = () => {
       this.adPaused = true;
+      this.syncGameplayEvent();
     };
     platform.onAdEnd = () => {
       this.adPaused = false;
       this.last = performance.now();
+      this.syncGameplayEvent();
     };
     window.addEventListener('keydown', (e) => {
-      if (e.code === 'Enter' && this.state === 'playing' && this.world.phase === 'over') this.nextRound();
+      if (e.code === 'Escape' && (this.state === 'round' || this.state === 'roundEnd')) {
+        e.preventDefault();
+        this.setPaused(!this.userPaused);
+      }
+      if (e.code === 'Enter' && this.state === 'shop') this.closeShop();
     });
 
     if (opts.botsOnly) {
       this.menu.show(false);
-      this.newWorld(false);
-      this.state = 'playing';
+      this.hud.setVisible(opts.hud);
+      this.newAttractWorld();
     } else {
-      this.newWorld(false); // attract mode behind the menu
-      this.hud.setVisible(false);
-      this.view.showLabels = false;
-      this.menu.show(true);
+      this.toMenu();
     }
   }
 
-  private resize(): void {
-    const w = this.canvas.clientWidth || window.innerWidth;
-    const h = this.canvas.clientHeight || window.innerHeight;
-    this.view.resize(w, h);
+  // ---------------------------------------------------------------- flow
+
+  private toMenu(): void {
+    this.setPaused(false, true);
+    this.match = null;
+    this.state = 'menu';
+    this.shop.close();
+    this.results.close();
+    this.hud.setVisible(false);
+    this.view.showLabels = false;
+    this.view.rig.orbit = false;
+    this.menu.show(true);
+    this.newAttractWorld();
+    this.syncGameplayEvent();
   }
 
-  private newWorld(withHuman: boolean): void {
+  private newAttractWorld(): void {
     this.seed = (this.seed * 1664525 + 1013904223) >>> 0;
-    const count = BOT_COUNT + (withHuman ? 1 : 0);
-    this.world = new World({ seed: this.seed, count, humanId: withHuman ? 0 : -1 });
-    this.view.attach(this.world);
-    this.hud.attach(this.world);
+    this.bindWorld(new World({ seed: this.seed, count: COMPETITORS - 1, humanId: -1 }));
+  }
+
+  startMatch(): void {
+    this.results.close();
+    this.shop.close();
+    this.menu.show(false);
+    this.seed = (this.seed * 1664525 + 1013904223) >>> 0;
+    this.match = new Match({ seed: this.seed, count: COMPETITORS, humanId: 0 });
+    this.startRound();
+  }
+
+  private startRound(): void {
+    const m = this.match!;
+    this.state = 'round';
+    this.fastForward = false;
+    this.view.rig.orbit = false;
+    this.hud.setVisible(this.opts.hud);
+    this.view.showLabels = true;
+    this.bindWorld(m.createWorld());
+    this.hud.setMatchInfo(m.currentRound, m.rounds, m.roster[m.humanId]!.gold);
+    this.syncGameplayEvent();
+  }
+
+  private bindWorld(w: World): void {
+    this.world = w;
+    this.view.attach(w);
+    this.hud.attach(w);
     this.roundOverAt = -1;
     this.highlights.reset();
     this.slow.left = 0;
@@ -112,18 +171,93 @@ export class Game {
     this.view.setHighlight(false);
   }
 
-  startMatch(): void {
-    this.menu.show(false);
-    this.hud.setVisible(this.opts.hud);
-    this.view.showLabels = true;
-    this.state = 'playing';
-    this.newWorld(true);
-    platform.gameplayStart();
+  private onRoundEnd(winnerId: number): void {
+    const w = this.world;
+    this.roundOverAt = w.time;
+    if (!this.match) return;
+    this.state = 'roundEnd';
+    this.fastForward = false;
+    this.syncGameplayEvent();
+    const me = w.warlocks[w.humanId]!;
+    const m = this.match;
+    const last = m.currentRound === m.rounds;
+    if (winnerId === w.humanId) {
+      this.hud.showBanner('ROUND WON!', `${me.kills} knockout${me.kills === 1 ? '' : 's'}`, ROUND_END_GAP, 'win');
+      platform.happytime();
+    } else {
+      const winner = w.warlocks[winnerId];
+      this.hud.showBanner(`#${me.placement} PLACE`, winner ? `${winner.name} wins ${last ? 'the final round' : 'the round'}` : 'Round over', ROUND_END_GAP, 'bad');
+    }
   }
 
-  private nextRound(): void {
-    this.newWorld(this.state === 'playing' && !this.opts.botsOnly);
-    if (this.state === 'playing' && !this.opts.botsOnly) platform.gameplayStart();
+  /** Round-end banner finished: score it, then shop or results. */
+  private afterRoundEnd(): void {
+    const m = this.match!;
+    m.finishRound(this.world);
+    m.botsShop();
+    this.hud.setVisible(false);
+    this.view.showLabels = false;
+    this.view.rig.orbit = true;
+    if (m.isOver) {
+      this.state = 'results';
+      this.results.open(m);
+      if (m.champion.isHuman) platform.happytime();
+    } else {
+      this.state = 'shop';
+      void this.maybeMidgameAd().then(() => {
+        if (this.state === 'shop') this.shop.open(m);
+      });
+    }
+    this.syncGameplayEvent();
+  }
+
+  /**
+   * Natural break for a CrazyGames midgame ad (after rounds 2 and 4).
+   * Phase 4 wires this to platform.requestAd('midgame'); until then it resolves immediately.
+   */
+  private async maybeMidgameAd(): Promise<void> {
+    return;
+  }
+
+  private buy(item: ShopItem): boolean {
+    const m = this.match;
+    if (!m || this.state !== 'shop') return false;
+    const ok = m.buy(m.humanId, item);
+    if (ok) this.shop.refresh();
+    return ok;
+  }
+
+  private closeShop(): void {
+    if (this.state !== 'shop') return;
+    this.shop.close();
+    this.startRound();
+  }
+
+  private skipRound(): void {
+    if (this.state === 'round' && this.world.humanId >= 0 && !this.world.warlocks[this.world.humanId]!.alive) this.fastForward = true;
+  }
+
+  private setPaused(p: boolean, silent = false): void {
+    this.userPaused = p;
+    if (p) this.pause.open();
+    else this.pause.close();
+    if (!silent) this.syncGameplayEvent();
+    this.last = performance.now();
+  }
+
+  /** gameplayStart only while a round is actively being played and nothing is covering it. */
+  private syncGameplayEvent(): void {
+    const playing = this.state === 'round' && !this.userPaused && !this.hidden && !this.adPaused;
+    if (playing) platform.gameplayStart();
+    else platform.gameplayStop();
+  }
+
+  // ---------------------------------------------------------------- loop
+
+  private resize(): void {
+    const w = this.canvas.clientWidth || window.innerWidth;
+    const h = this.canvas.clientHeight || window.innerHeight;
+    this.view.resize(w, h);
   }
 
   start(): void {
@@ -131,26 +265,33 @@ export class Game {
     const frame = (now: number) => {
       const dt = Math.min(0.1, (now - this.last) / 1000);
       this.last = now;
-      if (!this.paused && !this.adPaused) this.frame(dt);
+      if (!this.hidden && !this.adPaused && !this.userPaused) this.frame(dt);
       requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);
   }
 
+  private get simulating(): boolean {
+    return this.state !== 'shop' && this.state !== 'results';
+  }
+
   /** Advance simulation + presentation by real time dt. */
   frame(dt: number, draw = true): void {
     this.clock += dt;
-    const scale = this.timeScale * this.effectScale(dt);
-    this.acc += dt * scale;
-    let steps = 0;
-    while (this.acc >= DT && steps < MAX_STEPS) {
-      this.step();
-      this.acc -= DT;
-      steps++;
+    const scale = this.timeScale * (this.fastForward ? FAST_FORWARD : 1) * this.effectScale(dt);
+    if (this.simulating) {
+      this.acc += dt * scale;
+      const maxSteps = this.fastForward ? MAX_STEPS * FAST_FORWARD : MAX_STEPS;
+      let steps = 0;
+      while (this.acc >= DT && steps < maxSteps && this.simulating) {
+        this.step();
+        this.acc -= DT;
+        steps++;
+      }
+      if (steps === maxSteps) this.acc = 0;
     }
-    if (steps === MAX_STEPS) this.acc = 0;
     this.hud.update(this.world, dt);
-    this.view.render(this.acc / DT, dt * scale, draw, dt);
+    this.view.render(Math.min(1, this.acc / DT), this.simulating ? dt * scale : dt * 0.35, draw, dt);
     if (draw && this.autoQuality) this.trackPerf(dt);
   }
 
@@ -179,10 +320,16 @@ export class Game {
           this.hitstop = Math.max(this.hitstop, Math.min(0.09, 0.03 + e.impulse * 0.002));
         }
       }
-      const hl = this.highlights.consume(events, w);
-      if (hl) this.startSlowmo(hl);
+      if (!this.fastForward) {
+        const hl = this.highlights.consume(events, w);
+        if (hl) this.startSlowmo(hl);
+      }
     }
-    if (this.roundOverAt >= 0 && w.time - this.roundOverAt > ROUND_GAP) this.nextRound();
+    if (this.roundOverAt >= 0) {
+      const since = w.time - this.roundOverAt;
+      if (this.state === 'roundEnd' && since > ROUND_END_GAP) this.afterRoundEnd();
+      else if (!this.match && since > ATTRACT_GAP) this.newAttractWorld();
+    }
   }
 
   /** True while a slow-motion highlight is playing (debug / QA). */
@@ -215,19 +362,21 @@ export class Game {
     return k;
   }
 
-  private onRoundEnd(winnerId: number): void {
-    const w = this.world;
-    this.roundOverAt = w.time;
-    if (this.state !== 'playing' || w.humanId < 0) return;
-    platform.gameplayStop();
-    const me = w.warlocks[w.humanId]!;
-    if (winnerId === w.humanId) {
-      this.hud.showBanner('VICTORY!', `${me.kills} knockout${me.kills === 1 ? '' : 's'}`, ROUND_GAP, 'win');
-      platform.happytime();
-    } else {
-      const winner = w.warlocks[winnerId];
-      this.hud.showBanner(`#${me.placement} PLACE`, winner ? `${winner.name} wins the round` : 'Round over', ROUND_GAP, 'bad');
-    }
+  /** Debug/QA: simulate (without drawing) until the round is scored and the shop/results open. */
+  skipToNextScreen(maxSeconds = 150): void {
+    for (let t = 0; t < maxSeconds && this.simulating; t += 1 / 30) this.frame(1 / 30, false);
+    for (let i = 0; i < 20; i++) this.frame(1 / 30, false);
+    this.frame(1 / 30, true);
+  }
+
+  /** Debug/QA: buy for the human. */
+  debugBuy(item: ShopItem): boolean {
+    return this.buy(item);
+  }
+
+  /** Debug/QA: continue from the shop. */
+  debugNext(): void {
+    this.closeShop();
   }
 
   private trackPerf(dt: number): void {

@@ -2,14 +2,15 @@ import { SPELLS, WARLOCK } from '../config';
 import { normInto, v2 } from '../math/vec2';
 import type { SpellDef } from './types';
 
-const T = SPELLS.fireball;
+const B = SPELLS.fireball;
 const dir = v2();
 
 export const fireball: SpellDef = {
   id: 'fireball',
-  cooldown: T.cooldown,
+  cooldown: B.cooldown,
   castLock: 0.18,
   cast(world, caster, aimX, aimY) {
+    const T = world.spellStats(caster, 'fireball');
     const l = normInto(dir, aimX - caster.pos.x, aimY - caster.pos.y);
     if (l < 1e-3) {
       dir.x = Math.cos(caster.facing);

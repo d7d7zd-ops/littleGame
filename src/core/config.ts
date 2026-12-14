@@ -6,7 +6,7 @@ export const ARENA = {
   /** Outer radius of each ring, innermost first. Ring 0 never collapses. */
   ringRadii: [7, 12, 17, 22] as const,
   /** Seconds into the round when the outermost living ring starts warning. */
-  firstCollapseAt: 12,
+  firstCollapseAt: 13,
   collapseInterval: 11,
   warnDuration: 3,
 };
@@ -23,14 +23,14 @@ export const WARLOCK = {
   /** Mass used in warlock–warlock pushes. */
   mass: 1,
   /** Each point of damage taken adds this fraction to knockback received. */
-  knockbackScale: 0.012,
+  knockbackScale: 0.011,
   tumbleBase: 0.35,
   tumblePerImpulse: 0.028,
   /** Control while tumbling (0..1). */
   tumbleControl: 0.12,
-  lavaDps: 14,
+  lavaDps: 12,
   /** Lava damage ramps up the longer you stay in. */
-  lavaRampPerSec: 0.6,
+  lavaRampPerSec: 0.45,
   spawnRadius: 9.5,
 };
 
@@ -111,3 +111,31 @@ export const RUNES = {
 
 /** A knockback this strong (after scaling) counts as a launch for highlight detection. */
 export const LAUNCH_IMPULSE = 13;
+
+/** Match structure (Phase 3). */
+export const MATCH = {
+  rounds: 5,
+  /** Points by placement (index 0 = 1st). */
+  placementPoints: [10, 7, 5, 4, 3, 2, 1, 0, 0, 0, 0, 0],
+  pointsPerKill: 2,
+  startGold: 40,
+  goldBase: 30,
+  goldPerKill: 15,
+  goldPerRune: 5,
+  /** Placement gold bonus (index 0 = 1st). */
+  placementGold: [40, 25, 15],
+  placementGoldOther: 5,
+};
+
+export const SHOP = {
+  unlockCost: 60,
+  maxSpells: 4,
+  maxLevel: 3,
+  upgradeCosts: [35, 60, 90],
+  upgrade: {
+    cdPerLevel: 0.12,
+    powerPerLevel: 0.12,
+    pullPerLevel: 0.1,
+    rangePerLevel: 0.15,
+  },
+};

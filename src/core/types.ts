@@ -1,4 +1,5 @@
 import type { Vec2 } from './math/vec2';
+import type { SpellLevels } from './upgrades';
 
 export type SpellId = 'fireball' | 'blink' | 'hook' | 'charge' | 'wall' | 'homing';
 export const SPELL_IDS: readonly SpellId[] = ['fireball', 'hook', 'blink', 'homing', 'charge', 'wall'];
@@ -41,6 +42,8 @@ export interface Warlock {
   personality: PersonalityId;
   /** Spells this warlock can cast. */
   loadout: SpellId[];
+  /** Shop upgrade levels per spell. */
+  levels: SpellLevels;
 
   pos: Vec2;
   prevPos: Vec2;
@@ -83,6 +86,8 @@ export interface Warlock {
   buffs: Buffs;
 
   kills: number;
+  /** Kills where the victim ended in the lava. */
+  ringOuts: number;
   damageDealt: number;
   runesTaken: number;
   /** 1 = winner. 0 while still alive & round running. */

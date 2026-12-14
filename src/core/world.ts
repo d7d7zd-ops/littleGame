@@ -6,6 +6,7 @@ import { v2 } from './math/vec2';
 import { integrateWarlock, resolveWarlockCollisions } from './physics';
 import { Rng } from './rng';
 import { SPELL_REGISTRY } from './spells';
+import { emptyLevels, scaledSpell, type SpellLevels, type SpellStats } from './upgrades';
 import {
   emptyInput,
   RUNE_KINDS,
@@ -29,6 +30,16 @@ export interface WorldOptions {
   names?: string[];
   /** Human loadout (defaults to every spell). */
   humanLoadout?: SpellId[];
+  /** Match roster: per-slot identity, loadout and upgrades (overrides names/loadouts). */
+  roster?: RosterEntry[];
+}
+
+export interface RosterEntry {
+  name: string;
+  colorIndex: number;
+  personality: PersonalityId;
+  loadout: SpellId[];
+  levels: SpellLevels;
 }
 
 export interface SpawnProjectileArgs {
@@ -83,17 +94,19 @@ export class World {
       const a = angleOff + (i / n) * Math.PI * 2;
       const r = WARLOCK.spawnRadius + this.rng.range(-0.8, 0.8);
       const isPlayer = i === opts.humanId;
-      const personality = PERSONALITIES[i % PERSONALITIES.length]!;
+      const entry = opts.roster?.[i];
+      const personality = entry?.personality ?? PERSONALITIES[i % PERSONALITIES.length]!;
       const cooldowns = {} as Record<SpellId, number>;
       for (const s of SPELL_IDS) cooldowns[s] = 1 + this.rng.range(0, 1.5);
       cooldowns.fireball = 0.4 + this.rng.range(0, 0.6);
       const w: Warlock = {
         id: i,
-        name: isPlayer ? 'You' : names[i % names.length]!,
-        colorIndex: i,
+        name: entry?.name ?? (isPlayer ? 'You' : names[i % names.length]!),
+        colorIndex: entry?.colorIndex ?? i,
         isPlayer,
         personality,
-        loadout: isPlayer ? (opts.humanLoadout ?? [...SPELL_IDS]) : loadoutFor(personality, this.rng),
+        loadout: entry ? [...entry.loadout] : isPlayer ? (opts.humanLoadout ?? [...SPELL_IDS]) : loadoutFor(personality, this.rng),
+        levels: entry ? structuredClone(entry.levels) : emptyLevels(),
         pos: v2(Math.cos(a) * r, Math.sin(a) * r),
         prevPos: v2(Math.cos(a) * r, Math.sin(a) * r),
         walkVel: v2(),
@@ -119,6 +132,7 @@ export class World {
         chargeDirY: 0,
         buffs: { haste: 0, power: 0, ward: 0 },
         kills: 0,
+        ringOuts: 0,
         damageDealt: 0,
         runesTaken: 0,
         placement: 0,
@@ -136,6 +150,11 @@ export class World {
     let c = 0;
     for (const w of this.warlocks) if (w.alive) c++;
     return c;
+  }
+
+  /** Effective (upgraded) tuning of a spell for this warlock. */
+  spellStats<S extends SpellId>(w: Warlock, id: S): SpellStats<S> {
+    return scaledSpell(id, w.levels[id]);
   }
 
   emit(e: GameEvent): void {
@@ -279,7 +298,7 @@ export class World {
       if (s && this.canCast(w, s)) {
         const def = SPELL_REGISTRY[s];
         if (def.cast(this, w, input.aimX, input.aimY)) {
-          w.cooldowns[s] = def.cooldown;
+          w.cooldowns[s] = this.spellStats(w, s).cooldown;
           w.castLock = def.castLock;
           w.lastCastTime = this.time;
         }
@@ -291,7 +310,7 @@ export class World {
       if (!w.alive) continue;
       const wasCharging = w.chargeTime > 0;
       const speedMul = w.buffs.haste > 0 ? RUNES.haste.speedMul : 1;
-      integrateWarlock(w, resolved.get(w.id)!, dt, w.inLava, speedMul, SPELLS.charge.speed);
+      integrateWarlock(w, resolved.get(w.id)!, dt, w.inLava, speedMul, w.chargeTime > 0 ? this.spellStats(w, 'charge').speed : 0);
       if (wasCharging && w.chargeTime === 0) this.emit({ type: 'chargeEnd', t: this.time, id: w.id });
     }
     this.chargeContacts();
@@ -370,10 +389,10 @@ export class World {
   }
 
   private chargeContacts(): void {
-    const T = SPELLS.charge;
-    const reach = WARLOCK.radius * 2 + T.reach;
+    const reach = WARLOCK.radius * 2 + SPELLS.charge.reach;
     for (const c of this.warlocks) {
       if (!c.alive || c.chargeTime <= 0) continue;
+      const T = this.spellStats(c, 'charge');
       for (const w of this.warlocks) {
         if (w === c || !w.alive) continue;
         const dx = w.pos.x - c.pos.x;
@@ -602,7 +621,10 @@ export class World {
     this.deathsSoFar++;
     w.placement = this.warlocks.length - this.deathsSoFar + 1;
     const killerId = w.lastHitBy >= 0 && this.time - w.lastHitTime < KILL_CREDIT_WINDOW ? w.lastHitBy : -1;
-    if (killerId >= 0) this.warlocks[killerId]!.kills++;
+    if (killerId >= 0) {
+      this.warlocks[killerId]!.kills++;
+      if (cause === 'lava') this.warlocks[killerId]!.ringOuts++;
+    }
     this.emit({ type: 'death', t: this.time, id: w.id, killerId, cause, x: w.pos.x, y: w.pos.y });
   }
 
