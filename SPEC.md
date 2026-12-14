@@ -1,0 +1,92 @@
+# Warlock Brawl — 技术与上线规范（SPEC）
+
+> 本文件是项目的唯一事实来源。任何实现与本文件冲突时，以本文件为准；修改规范需同步更新本文件。
+
+## 1. 产品定位
+
+- 平台：CrazyGames（桌面端，键鼠操作）。界面语言：**仅英文**。
+- 类型：物理击飞肉鸽竞技场。8–12 名术士在逐圈崩塌的浮岛上混战，用法术把对手轰进岩浆。
+- 一场比赛：5–7 回合，每回合约 45 秒；回合间进入商店用金币升级法术。
+- 单机化：除玩家外全部为 AI 术士（激进贴脸 / 狙击 / 抢符文等不同性格）。点击 Play 后 3 秒内开打。
+
+## 2. 技术栈
+
+- TypeScript（strict）+ Vite + Three.js（WebGL2）。
+- 所有美术与音频均为**程序化生成**（GLSL、CanvasTexture、WebAudio），不引入外部图片、模型、字体或音频文件。
+
+## 3. 架构（严格解耦）
+
+```
+src/
+  core/      纯 TS 确定性模拟（固定 60Hz）。严禁 import three、DOM、window、localStorage
+    math/    vec2、工具函数
+    spells/  法术注册表（每个法术一个模块）
+    ai/      AI 术士决策
+    arena.ts physics.ts world.ts config.ts types.ts events.ts rng.ts
+  render/    Three.js 渲染层：只读 core 状态 + 消费 core 事件，绝不修改模拟
+  input/     键鼠 → core.PlayerInput（纯数值：移动向量、瞄准点 XZ、施法按键）
+  ui/        DOM 叠加层（HUD、菜单、商店、结算）
+  platform/  CrazyGames SDK v3 封装（无 SDK 时安全降级为 no-op）
+  game/      应用状态机（Loading → Menu → Round → Shop → Results），粘合各层
+```
+
+规则：
+
+1. `src/core/**` 禁止依赖 `three` 与外层目录（ESLint `no-restricted-imports` 与单元测试双重把关）。
+2. core 坐标系为 2D 平面 `(x, y)`，渲染层映射为 Three.js 的 `(x, 0, y)`（XZ 平面）。
+3. core 通过事件队列（`cast` / `hit` / `death` / `ringWarn` / `ringCollapse` / `roundEnd` …）通知表现层。渲染层用事件做特效与镜头震动。
+4. 模拟以固定步长运行，渲染层用 `alpha` 在上一帧与当前帧之间插值。
+5. 给定相同的 seed 与输入，模拟结果必须完全一致（种子 RNG：mulberry32）。
+
+## 4. CrazyGames 上线红线
+
+| 项 | 要求 |
+|---|---|
+| SDK | 加载 `https://sdk.crazygames.com/crazygames-sdk-v3.js`。先 `SDK.init()`，再调用其它接口 |
+| 加载事件 | 程序化资源生成期间：`loadingStart()` → `loadingStop()` |
+| 游戏事件 | 回合开打：`gameplayStart()`。商店、暂停、菜单、广告期间：`gameplayStop()` |
+| 广告 | 只用 CrazyGames SDK 广告。中插（midgame）只在自然断点（每 2 回合的商店）。激励视频必须由玩家主动选择（开局秘宝） |
+| 广告期间 | 静音全部音频并暂停模拟。广告结束后恢复 |
+| 其它网络 | 不接入任何其它广告或统计网络。除 SDK 外不发起外部请求 |
+| 包体 | 首包目标 < 5 MB，硬上限 20 MB |
+| 画面尺寸 | iframe 内任意尺寸自适应（16:9 优先，≥ 800×450 可玩）。DPR 上限 2 |
+| 键鼠 | 对 Space、方向键、Tab 调用 `preventDefault`，防止页面滚动。画布屏蔽右键菜单 |
+| 外链与品牌 | 不放外部链接，不出现其它平台品牌，不强制全屏（全屏由平台提供） |
+| 可见性 | `visibilitychange` 隐藏时暂停 |
+| 存档 | 使用 SDK `data` 模块，`localStorage` 兜底 |
+| 性能 | 中端笔记本 60fps。画质分级（低档关闭 bloom 和阴影），按帧率自动降档 |
+| 内容 | 仅英文，无聊天或 UGC。名称、美术、音频全部原创 |
+
+## 5. 视觉标准
+
+- 风格：高对比度风格化低模（flat-shaded stylized low-poly）。ACESFilmic 色调映射，sRGB 输出，Bloom 后处理。
+- 光照：
+  - 冷色暗月光作为主光。
+  - Hemisphere 光：天空暗蓝，地面强橙。
+  - 底部橙红岩浆 Rim 光。
+  - 法术核心为高饱和自发光（HDR > 1，触发 bloom）。
+- 岩浆：自定义 GLSL，多层 domain-warped FBM 流动。暗红冷却结壳，亮金裂缝脉冲。
+- 浮岛：4 圈同心可崩塌石环，带厚度和倒角，边缘有符文光带（预警时变红闪烁）。表面用程序化 CanvasTexture（石砖、裂纹、符文浮雕）。
+- 术士：「无四肢悬浮兜帽术士」，包括：
+  - 歪斜尖帽。
+  - 多层摆动斗篷。
+  - 兜帽暗面内嵌发光双眼。
+  - 身旁悬浮的发光晶体法杖。
+  - 脚底阵营法阵。
+  - 移动时前倾飘浮，被击飞时夸张翻滚加抛物线。
+- 每个含渲染改动的阶段，都需用 Playwright 截图自查构图、亮度和对比度，至少迭代 1–2 轮。
+
+## 6. 玩法规则（核心数值见 `src/core/config.ts`）
+
+- 击退：`impulse = base × (1 + damageTaken × knockbackScale)`。受伤越多飞得越远。被击中后进入短暂失控（tumble）。
+- 岩浆：脱离地面持续掉血，HP 归零即淘汰。
+- 缩圈：外环先预警 3 秒，再崩塌。每约 11 秒崩一圈，最内圈永不崩塌。
+- 回合结束：只剩一人，或时间到（按存活与伤害结算）。
+
+## 7. 阶段路线图
+
+1. **基础**：脚手架、SPEC、core 模拟（竞技场、物理、岩浆、缩圈、火球、瞬移、基础 AI）、Three.js 渲染（岩浆 shader、石环、术士、粒子、镜头）、最小 HUD、SDK 封装、单元测试、截图脚本。
+2. **法术与 AI**：引力钩、冲锋盾、反弹墙、追踪弹、符文拾取。AI 性格分化。高光慢镜头，布娃娃翻滚强化。
+3. **回合与对局**：商店、金币、升级（冷却、击退、范围），5–7 回合，HUD、菜单、结算。
+4. **局外成长**：法术流派解锁、术士皮肤、段位杯赛、存档、中插广告与激励视频（开局秘宝）。
+5. **打磨与合规**：程序化音效与音乐、画质分级、合规自检、包体审计、提交清单。

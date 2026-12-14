@@ -1,0 +1,407 @@
+import * as THREE from 'three';
+import type { Warlock } from '../core/types';
+import { teamColor } from './palette';
+import type { Particles } from './Particles';
+
+export const LAVA_Y = -3.0;
+/** Visual scale of the model relative to its collision circle. */
+const MODEL_SCALE = 1.4;
+const HOVER_Y = 0.32;
+const UP = new THREE.Vector3(0, 1, 0);
+
+interface ClothLayer {
+  mesh: THREE.Mesh;
+  base: Float32Array;
+  neckY: number;
+  hemY: number;
+}
+
+let sigilTex: THREE.Texture | null = null;
+export function setSigilTexture(t: THREE.Texture): void {
+  sigilTex = t;
+}
+
+/** Procedural limbless hooded warlock: crooked hat, layered cloak, glowing eyes, floating crystal staff. */
+export class WarlockView {
+  readonly root = new THREE.Group();
+  private readonly tilt = new THREE.Group();
+  private readonly yaw = new THREE.Group();
+  private readonly staff = new THREE.Group();
+  private readonly crystalMat: THREE.MeshBasicMaterial;
+  private readonly eyeMat: THREE.MeshBasicMaterial;
+  private readonly clothMats: THREE.MeshStandardMaterial[] = [];
+  private readonly cloth: ClothLayer[] = [];
+  private readonly sigil: THREE.Mesh;
+  private readonly sigilMat: THREE.MeshBasicMaterial;
+  private readonly color: THREE.Color;
+  private readonly phase = Math.random() * Math.PI * 2;
+
+  private y = HOVER_Y;
+  private lean = new THREE.Quaternion();
+  private tumbleAxis = new THREE.Vector3(1, 0, 0);
+  private tumbleAngle = 0;
+  private tumbleFlips = 0;
+  private lastTumbleMax = 0;
+  private flash = 0;
+  private castAnim = 0;
+  private deathT = -1;
+  private burnAcc = 0;
+  private trailAcc = 0;
+  private lastX = 0;
+  private lastZ = 0;
+  readonly isPlayer: boolean;
+
+  constructor(w: Warlock, private readonly particles: Particles) {
+    this.isPlayer = w.isPlayer;
+    this.color = teamColor(w.colorIndex).clone();
+    const c = this.color;
+
+    const dark = new THREE.Color(0.05, 0.045, 0.07).lerp(c, 0.22);
+    const outerMat = this.makeCloth(dark, 0.85);
+    const shawlMat = this.makeCloth(c.clone().multiplyScalar(0.62), 0.7);
+    const liningMat = this.makeCloth(new THREE.Color(0.22, 0.02, 0.06).lerp(c, 0.12), 0.9);
+    const hatMat = this.makeCloth(new THREE.Color(0.06, 0.05, 0.08).lerp(c, 0.4), 0.75);
+
+    // Cloak layers (lathe profiles: [radius, y] from neck down to hem). Bell-shaped, tattered, floating.
+    this.addCloth([[0.16, 0.9], [0.44, 0.5], [0.5, 0.16], [0.4, -0.12]], liningMat, 10, 0.16);
+    this.addCloth([[0.24, 1.36], [0.42, 1.18], [0.62, 0.62], [0.54, 0.04]], outerMat, 12, 0.2);
+    this.addCloth([[0.3, 1.44], [0.52, 1.3], [0.74, 0.98], [0.78, 0.82]], shawlMat, 10, 0.12);
+
+    // Hood: open-fronted shell + black void inside.
+    const hoodGeo = new THREE.SphereGeometry(0.43, 9, 7, Math.PI + 0.75, Math.PI * 2 - 1.5, 0, Math.PI * 0.8);
+    hoodGeo.scale(1, 1.12, 1);
+    const hood = new THREE.Mesh(hoodGeo, outerMat);
+    hood.position.y = 1.55;
+    hood.castShadow = true;
+    this.yaw.add(hood);
+    const voidMesh = new THREE.Mesh(new THREE.SphereGeometry(0.36, 8, 6), new THREE.MeshBasicMaterial({ color: 0x000000 }));
+    voidMesh.position.set(0.02, 1.52, 0);
+    voidMesh.scale.set(1, 1.1, 1);
+    this.yaw.add(voidMesh);
+    // Hood peak (pointed cowl tip at back).
+    const peak = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.45, 6), outerMat);
+    peak.position.set(-0.28, 1.72, 0);
+    peak.rotation.z = 1.1;
+    this.yaw.add(peak);
+
+    // Eyes.
+    this.eyeMat = new THREE.MeshBasicMaterial({ color: c.clone().lerp(new THREE.Color(1, 1, 1), 0.35).multiplyScalar(6) });
+    const eyeGeo = new THREE.SphereGeometry(0.055, 6, 4);
+    for (const side of [-1, 1]) {
+      const e = new THREE.Mesh(eyeGeo, this.eyeMat);
+      e.position.set(0.33, 1.52, side * 0.11);
+      e.scale.set(0.6, 1.25, 1);
+      this.yaw.add(e);
+    }
+
+    // Crooked witch hat.
+    const hat = new THREE.Group();
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.7, 0.05, 11), hatMat);
+    brim.castShadow = true;
+    hat.add(brim);
+    const coneGeo = bentConeGeometry(0.4, 1.7, 9, 8, 0.75);
+    const cone = new THREE.Mesh(coneGeo, hatMat);
+    cone.castShadow = true;
+    cone.position.y = 0.02;
+    hat.add(cone);
+    const bandMat = new THREE.MeshBasicMaterial({ color: c.clone().multiplyScalar(2.2) });
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.37, 0.04, 4, 14), bandMat);
+    band.rotation.x = Math.PI / 2;
+    band.position.y = 0.1;
+    hat.add(band);
+    hat.position.set(-0.06, 1.88, 0);
+    hat.rotation.set(0.16, 0, 0.24);
+    this.yaw.add(hat);
+
+    // Floating crystal staff.
+    const rod = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.03, 0.045, 1.45, 5),
+      new THREE.MeshStandardMaterial({ color: 0x1a1210, roughness: 0.7, flatShading: true }),
+    );
+    rod.castShadow = true;
+    this.staff.add(rod);
+    this.crystalMat = new THREE.MeshBasicMaterial({ color: c.clone().multiplyScalar(4) });
+    const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.15, 0), this.crystalMat);
+    crystal.scale.set(1, 2.1, 1);
+    crystal.position.y = 0.98;
+    crystal.name = 'crystal';
+    this.staff.add(crystal);
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.018, 3, 10), bandMat);
+    halo.position.y = 0.98;
+    halo.rotation.x = Math.PI / 2;
+    halo.name = 'halo';
+    this.staff.add(halo);
+    this.staff.position.set(0.15, 0.9, 0.82);
+    this.yaw.add(this.staff);
+
+    this.tilt.add(this.yaw);
+    this.root.add(this.tilt);
+
+    // Ground sigil (not tilted).
+    this.sigilMat = new THREE.MeshBasicMaterial({
+      color: c.clone().multiplyScalar(w.isPlayer ? 2.2 : 1.1),
+      alphaMap: sigilTex,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const sz = w.isPlayer ? 3.4 : 2.7;
+    this.sigil = new THREE.Mesh(new THREE.PlaneGeometry(sz, sz), this.sigilMat);
+    this.sigil.rotation.x = -Math.PI / 2;
+    this.sigil.renderOrder = 3;
+
+    this.lastX = w.pos.x;
+    this.lastZ = w.pos.y;
+  }
+
+  /** The ground sigil lives in world space (added to scene by owner). */
+  get sigilMesh(): THREE.Mesh {
+    return this.sigil;
+  }
+
+  private makeCloth(col: THREE.Color, rough: number): THREE.MeshStandardMaterial {
+    const m = new THREE.MeshStandardMaterial({
+      color: col,
+      roughness: rough,
+      metalness: 0,
+      flatShading: true,
+      side: THREE.DoubleSide,
+      emissive: new THREE.Color(0, 0, 0),
+    });
+    this.clothMats.push(m);
+    return m;
+  }
+
+  private addCloth(profile: Array<[number, number]>, mat: THREE.Material, segs: number, zig: number): void {
+    const pts = profile.map(([r, y]) => new THREE.Vector2(r, y));
+    const geo = new THREE.LatheGeometry(pts, segs);
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const hemY = profile[profile.length - 1]![1];
+    const neckY = profile[0]![1];
+    // Zig-zag hem.
+    for (let i = 0; i < pos.count; i++) {
+      if (Math.abs(pos.getY(i) - hemY) < 1e-4) {
+        const a = Math.atan2(pos.getZ(i), pos.getX(i));
+        const k = Math.round(((a + Math.PI) / (Math.PI * 2)) * segs);
+        pos.setY(i, hemY + (k % 2 === 0 ? -zig : zig * 0.6));
+      }
+    }
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.castShadow = true;
+    this.yaw.add(mesh);
+    this.cloth.push({ mesh, base: Float32Array.from(pos.array as Float32Array), neckY, hemY });
+  }
+
+  onHit(impulse: number): void {
+    this.flash = Math.min(1.5, 0.6 + impulse * 0.04);
+  }
+
+  onCast(): void {
+    this.castAnim = 1;
+  }
+
+  /**
+   * @param x,z interpolated ground position
+   * @param facing interpolated facing angle (core convention)
+   */
+  update(w: Warlock, x: number, z: number, facing: number, dt: number, time: number, onGround: boolean): void {
+    const vx = (x - this.lastX) / Math.max(dt, 1e-4);
+    const vz = (z - this.lastZ) / Math.max(dt, 1e-4);
+    this.lastX = x;
+    this.lastZ = z;
+
+    // --- Death animations ---
+    if (!w.alive) {
+      if (this.deathT < 0) this.startDeath(w, x, z);
+      this.deathT += dt;
+      const t = this.deathT;
+      if (w.deathCause === 'lava') {
+        this.y = Math.max(LAVA_Y - 2.5, this.y - dt * (1.4 + t * 2));
+        this.tilt.rotateOnWorldAxis(UP, dt * 6);
+        this.root.scale.setScalar(MODEL_SCALE * Math.max(0.01, 1 - t * 0.6));
+        if (t < 0.9) this.burn(x, z, dt, 3);
+      } else {
+        this.y += dt * 6;
+        this.root.scale.setScalar(MODEL_SCALE * Math.max(0.01, 1 - t * 3));
+      }
+      this.root.position.set(x, this.y, z);
+      this.sigil.visible = false;
+      this.root.visible = t < 1.6;
+      return;
+    }
+    this.root.visible = true;
+    this.root.scale.setScalar(MODEL_SCALE);
+
+    // --- Height: hover over ground, dip to lava surface when off the island ---
+    const bob = Math.sin(time * 2.4 + this.phase) * 0.07;
+    const targetY = onGround ? HOVER_Y + bob : LAVA_Y + 0.35 + bob * 0.5;
+    const rate = targetY < this.y ? 7 : 5;
+    this.y += (targetY - this.y) * Math.min(1, dt * rate);
+
+    // --- Tumble arc + spin ---
+    let arc = 0;
+    if (w.tumble > 0 && w.tumbleMax > 0) {
+      if (w.tumbleMax !== this.lastTumbleMax) {
+        // New knockback: choose spin axis perpendicular to knock direction.
+        this.lastTumbleMax = w.tumbleMax;
+        const kl = Math.hypot(w.knockVel.x, w.knockVel.y) || 1;
+        this.tumbleAxis.set(w.knockVel.y / kl, 0, -w.knockVel.x / kl);
+        this.tumbleFlips = w.tumbleMax > 0.75 ? Math.min(3, Math.round(w.tumbleMax * 1.3)) : 0;
+        this.tumbleAngle = 0;
+      }
+      const p = 1 - w.tumble / w.tumbleMax;
+      const h = Math.min(3.4, Math.max(0, (w.tumbleMax - 0.3) * 2.6));
+      arc = h * 4 * p * (1 - p);
+      const ease = 1 - Math.pow(1 - p, 2.2);
+      this.tumbleAngle = this.tumbleFlips > 0 ? ease * this.tumbleFlips * Math.PI * 2 : Math.sin(p * Math.PI) * 0.7;
+      // Spark trail while airborne.
+      this.trailAcc += dt * (8 + w.tumbleMax * 10);
+      while (this.trailAcc > 1) {
+        this.trailAcc -= 1;
+        this.particles.emit({
+          x, y: this.y + arc + 1.0, z, count: 1, speed: 0.4, life: [0.25, 0.5], size: [0.35, 0.6],
+          color: [this.color.r * 3, this.color.g * 3, this.color.b * 3], gravity: 0, jitter: 0.3,
+        });
+      }
+    } else {
+      this.lastTumbleMax = 0;
+      this.tumbleAngle *= Math.max(0, 1 - dt * 10);
+    }
+
+    this.root.position.set(x, this.y + arc, z);
+
+    // --- Lean toward movement ---
+    const sp = Math.hypot(vx, vz);
+    const leanAmt = Math.min(0.38, sp * 0.055);
+    const qLean = new THREE.Quaternion();
+    if (sp > 0.05) qLean.setFromAxisAngle(new THREE.Vector3(vz / sp, 0, -vx / sp), leanAmt);
+    this.lean.slerp(qLean, Math.min(1, dt * 8));
+    const qT = new THREE.Quaternion().setFromAxisAngle(this.tumbleAxis, this.tumbleAngle);
+    this.tilt.quaternion.copy(qT).multiply(this.lean);
+    // Pivot the tumble around the body centre.
+    this.tilt.position.set(0, 1.0, 0);
+    this.yaw.position.set(0, -1.0, 0);
+    this.yaw.rotation.y = -facing;
+
+    // --- Cloak sway (local space) ---
+    const cy = Math.cos(facing);
+    const sy = Math.sin(facing);
+    const lvx = vx * cy + vz * sy; // forward component
+    const lvz = -vx * sy + vz * cy; // right component (local +Z)
+    for (const layer of this.cloth) this.swayCloth(layer, lvx, lvz, time, w.tumble > 0);
+
+    // --- Staff float + cast thrust ---
+    this.castAnim = Math.max(0, this.castAnim - dt * 5);
+    const thrust = Math.sin(Math.min(1, this.castAnim) * Math.PI) * 0.55;
+    this.staff.position.set(0.15 + thrust, 0.9 + Math.sin(time * 3.1 + this.phase) * 0.08, 0.82 - thrust * 0.4);
+    this.staff.rotation.set(0.1, 0, -0.18 - thrust * 0.9);
+    const halo = this.staff.getObjectByName('halo');
+    if (halo) halo.rotation.z = time * 2;
+    const crystalBoost = 1 + this.castAnim * 2.5;
+    this.crystalMat.color.copy(this.color).multiplyScalar(4 * crystalBoost);
+
+    // --- Hit flash / lava burn ---
+    this.flash = Math.max(0, this.flash - dt * 4);
+    const burning = w.inLava;
+    const flick = burning ? 0.6 + 0.4 * Math.sin(time * 30 + this.phase) : 0;
+    for (const m of this.clothMats) {
+      m.emissive.setRGB(this.flash * 2.5 + flick * 1.6, this.flash * 2.5 + flick * 0.35, this.flash * 2.5 + flick * 0.05);
+    }
+    if (burning) this.burn(x, z, dt, 1);
+
+    // --- Sigil ---
+    this.sigil.visible = onGround;
+    this.sigil.position.set(x, 0.03, z);
+    this.sigil.rotation.z = time * 0.6 + this.phase;
+    const sigilFade = Math.max(0, 1 - arc * 0.6);
+    this.sigilMat.color.copy(this.color).multiplyScalar((this.isPlayer ? 2.2 : 1.1) * sigilFade);
+  }
+
+  private swayCloth(layer: ClothLayer, lvx: number, lvz: number, time: number, tumbling: boolean): void {
+    const pos = layer.mesh.geometry.attributes.position as THREE.BufferAttribute;
+    const arr = pos.array as Float32Array;
+    const b = layer.base;
+    const span = layer.neckY - layer.hemY;
+    const dragX = Math.max(-1, Math.min(1, -lvx * 0.06)) * (tumbling ? 1.8 : 1);
+    const dragZ = Math.max(-1, Math.min(1, -lvz * 0.06)) * (tumbling ? 1.8 : 1);
+    for (let i = 0; i < arr.length; i += 3) {
+      const y = b[i + 1]!;
+      const wgt = Math.pow(Math.max(0, (layer.neckY - y) / span), 1.6);
+      if (wgt <= 0) continue;
+      const a = Math.atan2(b[i + 2]!, b[i]!);
+      const flutter = Math.sin(time * 5.5 + a * 3 + this.phase) * 0.045 * wgt;
+      arr[i] = b[i]! + dragX * 0.35 * wgt + Math.cos(a) * flutter;
+      arr[i + 1] = y + Math.abs(dragX + dragZ) * 0.12 * wgt;
+      arr[i + 2] = b[i + 2]! + dragZ * 0.35 * wgt + Math.sin(a) * flutter;
+    }
+    pos.needsUpdate = true;
+  }
+
+  private burn(x: number, z: number, dt: number, mult: number): void {
+    this.burnAcc += dt * 40 * mult;
+    const n = Math.floor(this.burnAcc);
+    this.burnAcc -= n;
+    if (n <= 0) return;
+    this.particles.emit({
+      x, y: this.y + 0.6, z, count: n, speed: 2.5, dir: [0, 1, 0], cone: 0.5,
+      life: [0.3, 0.7], size: [0.4, 0.8], color: [5, 1.6, 0.3], colorEnd: [0.8, 0.05, 0], gravity: 3, jitter: 0.5,
+    });
+  }
+
+  private startDeath(w: Warlock, x: number, z: number): void {
+    this.deathT = 0;
+    const c = this.color;
+    if (w.deathCause === 'lava') {
+      this.particles.emit({
+        x, y: LAVA_Y + 0.3, z, count: 70, speed: 9, spread: 0.7, dir: [0, 1, 0], cone: 0.45,
+        life: [0.6, 1.4], size: [0.4, 1.0], color: [7, 2.6, 0.5], colorEnd: [1.2, 0.08, 0], gravity: -12, jitter: 0.6,
+      });
+    } else {
+      this.particles.emit({
+        x, y: this.y + 1, z, count: 60, speed: 8, life: [0.4, 1.0], size: [0.4, 0.9],
+        color: [c.r * 6, c.g * 6, c.b * 6], gravity: -4, jitter: 0.4,
+      });
+    }
+    this.particles.emit({
+      x, y: this.y + 1.2, z, count: 30, speed: 4, life: [0.5, 1.1], size: [0.3, 0.6],
+      color: [c.r * 5, c.g * 5, c.b * 5], gravity: 2, jitter: 0.3,
+    });
+  }
+
+  dispose(): void {
+    this.root.traverse((o) => {
+      if (o instanceof THREE.Mesh) {
+        o.geometry.dispose();
+        const m = o.material;
+        if (Array.isArray(m)) m.forEach((x) => x.dispose());
+        else m.dispose();
+      }
+    });
+    this.sigil.geometry.dispose();
+    this.sigilMat.dispose();
+  }
+}
+
+/** Witch-hat cone whose tip bends backward (-X) with a slight crumple. */
+function bentConeGeometry(r: number, h: number, radial: number, rows: number, bend: number): THREE.BufferGeometry {
+  const pts: THREE.Vector2[] = [];
+  for (let i = 0; i <= rows; i++) {
+    const t = i / rows;
+    const rr = r * Math.pow(1 - t, 1.15) + (i === rows ? 0 : 0.012);
+    pts.push(new THREE.Vector2(i === rows ? 0.001 : rr, t * h));
+  }
+  const geo = new THREE.LatheGeometry(pts, radial);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i);
+    const t = y / h;
+    pos.setX(i, pos.getX(i) - bend * t * t * t * 1.4);
+    pos.setY(i, y - bend * 0.35 * t * t * t);
+    // Crumple rings.
+    const crumple = 1 + Math.sin(t * 17) * 0.05 * t;
+    pos.setZ(i, pos.getZ(i) * crumple);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}

@@ -1,0 +1,293 @@
+import * as THREE from 'three';
+import { ARENA } from '../core/config';
+import type { GameEvent } from '../core/events';
+import type { World } from '../core/world';
+import { ArenaView } from './ArenaView';
+import { CameraRig } from './CameraRig';
+import { createLavaMaterial } from './lava/LavaMaterial';
+import { teamColor } from './palette';
+import { Particles } from './Particles';
+import { ProjectileViews } from './ProjectileView';
+import { Renderer, type Quality } from './Renderer';
+import { createGlowTexture, createSigilTexture } from './textures/stoneTexture';
+import { LAVA_Y, setSigilTexture, WarlockView } from './WarlockView';
+
+interface Label {
+  el: HTMLDivElement;
+  bar: HTMLDivElement;
+  lastHp: number;
+}
+
+/** Presentation of a World: reads state, consumes events, never mutates the simulation. */
+export class GameView {
+  readonly renderer: Renderer;
+  readonly rig: CameraRig;
+  private readonly particles = new Particles(5000);
+  private readonly arena: ArenaView;
+  private readonly lava: THREE.Mesh;
+  private readonly lavaMat: THREE.ShaderMaterial;
+  private readonly projectiles: ProjectileViews;
+  private warlocks: WarlockView[] = [];
+  private readonly labels: Label[] = [];
+  private readonly tmp = new THREE.Vector3();
+  private time = 0;
+  private emberAcc = 0;
+  private world: World | null = null;
+  /** Id to follow with the camera (-1 = spectate the action). */
+  followId = -1;
+  /** Hide world-space labels (e.g. behind the title menu). */
+  showLabels = true;
+  /** Debug: camera focuses tightly on this warlock id (-1 = off). */
+  debugFocusId = -1;
+
+  constructor(canvas: HTMLCanvasElement, private readonly labelRoot: HTMLElement, quality: Quality) {
+    this.renderer = new Renderer(canvas, quality);
+    this.rig = new CameraRig(16 / 9);
+    this.renderer.setCamera(this.rig.camera);
+    const scene = this.renderer.scene;
+
+    setSigilTexture(createSigilTexture());
+
+    this.lavaMat = createLavaMaterial();
+    this.lava = new THREE.Mesh(new THREE.PlaneGeometry(420, 420, 1, 1), this.lavaMat);
+    this.lava.rotation.x = -Math.PI / 2;
+    this.lava.position.y = LAVA_Y;
+    scene.add(this.lava);
+
+    this.arena = new ArenaView(ARENA.ringRadii, this.particles);
+    scene.add(this.arena.group);
+
+    this.projectiles = new ProjectileViews(createGlowTexture(), this.particles);
+    scene.add(this.projectiles.group);
+    scene.add(this.particles.points);
+  }
+
+  /** Bind to a (new) world: rebuild warlock views and labels. */
+  attach(world: World): void {
+    this.world = world;
+    const scene = this.renderer.scene;
+    for (const v of this.warlocks) {
+      scene.remove(v.root);
+      scene.remove(v.sigilMesh);
+      v.dispose();
+    }
+    this.warlocks = world.warlocks.map((w) => {
+      const v = new WarlockView(w, this.particles);
+      scene.add(v.root);
+      scene.add(v.sigilMesh);
+      return v;
+    });
+    this.arena.reset();
+    for (const l of this.labels) l.el.remove();
+    this.labels.length = 0;
+    for (const w of world.warlocks) {
+      const el = document.createElement('div');
+      el.className = 'wl-label' + (w.isPlayer ? ' is-player' : '');
+      const name = document.createElement('div');
+      name.className = 'wl-name';
+      name.textContent = w.name;
+      name.style.color = '#' + teamColor(w.colorIndex).getHexString();
+      const barWrap = document.createElement('div');
+      barWrap.className = 'wl-bar';
+      const bar = document.createElement('div');
+      bar.className = 'wl-bar-fill';
+      barWrap.appendChild(bar);
+      el.append(name, barWrap);
+      this.labelRoot.appendChild(el);
+      this.labels.push({ el, bar, lastHp: -1 });
+    }
+    this.followId = world.humanId;
+    const focus = world.humanId >= 0 ? world.warlocks[world.humanId]!.pos : { x: 0, y: 0 };
+    this.rig.snap(focus.x * 0.6, focus.y * 0.6, world.arena.groundRadius);
+  }
+
+  resize(w: number, h: number): void {
+    this.renderer.resize(w, h);
+    this.rig.setAspect(w / h);
+    this.particles.setViewportHeight(this.renderer.pixelHeight);
+  }
+
+  handleEvents(events: readonly GameEvent[]): void {
+    const world = this.world;
+    if (!world) return;
+    for (const e of events) {
+      switch (e.type) {
+        case 'cast': {
+          this.warlocks[e.id]?.onCast();
+          if (e.spell === 'fireball') {
+            this.particles.emit({
+              x: e.x + e.dirX * 1.1, y: 1.15, z: e.y + e.dirY * 1.1, count: 14, speed: 4, dir: [e.dirX, 0.2, e.dirY], cone: 0.5,
+              life: [0.15, 0.35], size: [0.4, 0.8], color: [7, 2.8, 0.6], gravity: 0, drag: 4,
+            });
+          }
+          break;
+        }
+        case 'blink': {
+          const c = teamColor(world.warlocks[e.id]!.colorIndex);
+          const col: [number, number, number] = [c.r * 6, c.g * 6, c.b * 6];
+          this.particles.emit({ x: e.fromX, y: 1, z: e.fromY, count: 40, speed: 5, life: [0.25, 0.55], size: [0.35, 0.7], color: col, gravity: 0, drag: 4, jitter: 0.4 });
+          this.particles.emit({ x: e.toX, y: 1, z: e.toY, count: 40, speed: 3.5, life: [0.25, 0.5], size: [0.35, 0.7], color: col, gravity: 0, drag: 5, jitter: 0.4 });
+          const steps = 14;
+          for (let i = 0; i <= steps; i++) {
+            const t = i / steps;
+            this.particles.emit({
+              x: e.fromX + (e.toX - e.fromX) * t, y: 1, z: e.fromY + (e.toY - e.fromY) * t,
+              count: 2, speed: 0.6, life: [0.2, 0.45], size: [0.3, 0.55], color: col, gravity: 0, jitter: 0.15,
+            });
+          }
+          break;
+        }
+        case 'hit': {
+          this.warlocks[e.targetId]?.onHit(e.impulse);
+          if (e.damage > 0) {
+            this.particles.emit({
+              x: e.x, y: 1.1, z: e.y, count: 26, speed: 7, dir: [e.dirX, 0.3, e.dirY], cone: 0.6,
+              life: [0.2, 0.5], size: [0.4, 0.8], color: [8, 4, 1.2], gravity: -6, drag: 3,
+            });
+          }
+          const involvesFollow = e.targetId === this.followId || e.sourceId === this.followId;
+          const near = this.distToFocus(e.x, e.y) < 14;
+          this.rig.addTrauma(involvesFollow ? Math.min(0.7, 0.18 + e.impulse * 0.02) : near ? Math.min(0.25, e.impulse * 0.008) : 0);
+          break;
+        }
+        case 'projectileEnd':
+          this.projectiles.burst(e.x, e.y, e.reason !== 'expire');
+          break;
+        case 'lavaEnter':
+          this.particles.emit({
+            x: e.x, y: LAVA_Y + 0.3, z: e.y, count: 30, speed: 6, dir: [0, 1, 0], cone: 0.4,
+            life: [0.4, 0.9], size: [0.35, 0.8], color: [6, 2.2, 0.4], colorEnd: [1.2, 0.08, 0], gravity: -12, jitter: 0.5,
+          });
+          break;
+        case 'death':
+          this.rig.addTrauma(e.id === this.followId ? 0.8 : 0.3);
+          break;
+        case 'ringCollapse':
+          this.rig.addTrauma(0.45);
+          break;
+        default:
+          break;
+      }
+    }
+  }
+
+  private distToFocus(x: number, y: number): number {
+    const c = this.rig.camera.position;
+    return Math.hypot(x - c.x, y - (c.z - 18));
+  }
+
+  /** Draw a frame. alpha = interpolation factor between previous and current sim step. */
+  render(alpha: number, dt: number, draw = true): void {
+    const world = this.world;
+    if (!world) return;
+    this.time += dt;
+    const t = this.time;
+
+    // Arena + lava.
+    this.arena.update(dt, world.arena.rings);
+    this.lavaMat.uniforms.uTime!.value = t;
+    this.lavaMat.uniforms.uIslandRadius!.value = this.arena.visibleRadius;
+    const ground = world.arena.groundRadius;
+
+    // Warlocks.
+    for (const w of world.warlocks) {
+      const v = this.warlocks[w.id]!;
+      const x = w.prevPos.x + (w.pos.x - w.prevPos.x) * alpha;
+      const z = w.prevPos.y + (w.pos.y - w.prevPos.y) * alpha;
+      const f = lerpAngle(w.prevFacing, w.facing, alpha);
+      v.update(w, x, z, f, dt, t, !w.inLava);
+    }
+    this.projectiles.sync(world.projectiles, alpha, dt, t);
+
+    // Ambient embers rising from the lava around the island.
+    this.emberAcc += dt * 26;
+    while (this.emberAcc > 1) {
+      this.emberAcc -= 1;
+      const a = Math.random() * Math.PI * 2;
+      const r = ground + 1 + Math.random() * 22;
+      const fx = this.rig.camera.position.x;
+      const fz = this.rig.camera.position.z - 16;
+      this.particles.emit({
+        x: fx * 0.5 + Math.cos(a) * r, y: LAVA_Y + 0.2, z: fz * 0.5 + Math.sin(a) * r, count: 1, speed: 1.2, dir: [0, 1, 0], cone: 0.4,
+        life: [1.5, 3.2], size: [0.18, 0.4], color: [4.5, 1.4, 0.25], colorEnd: [1.2, 0.1, 0], gravity: 0.6, drag: 0.4,
+      });
+    }
+    this.particles.update(dt);
+
+    // Camera follow.
+    let fx = 0;
+    let fz = 0;
+    const me = this.followId >= 0 ? world.warlocks[this.followId] : undefined;
+    const debugFocus = this.debugFocusId >= 0 ? world.warlocks[this.debugFocusId] : undefined;
+    if (debugFocus) {
+      fx = debugFocus.pos.x;
+      fz = debugFocus.pos.y;
+    } else if (me && (me.alive || t - me.deathTime < 1.5)) {
+      fx = me.pos.x * 0.85;
+      fz = me.pos.y * 0.85;
+    } else {
+      // Spectate: centroid of the living.
+      let n = 0;
+      for (const w of world.warlocks) {
+        if (!w.alive) continue;
+        fx += w.pos.x;
+        fz += w.pos.y;
+        n++;
+      }
+      if (n > 0) {
+        fx = (fx / n) * 0.6;
+        fz = (fz / n) * 0.6;
+      }
+    }
+    this.rig.update(dt, fx, fz, ground);
+
+    // Shadow camera follows focus.
+    const moon = this.renderer.moon;
+    moon.target.position.set(fx, 0, fz);
+    moon.position.set(fx - 18, 40, fz - 6);
+
+    if (!draw) return;
+    this.updateLabels(world, alpha);
+    this.renderer.render(t);
+  }
+
+  private updateLabels(world: World, alpha: number): void {
+    this.labelRoot.style.display = this.showLabels ? '' : 'none';
+    if (!this.showLabels) return;
+    const cam = this.rig.camera;
+    const canvas = this.renderer.renderer.domElement;
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    for (const wl of world.warlocks) {
+      const l = this.labels[wl.id]!;
+      if (!wl.alive) {
+        l.el.style.display = 'none';
+        continue;
+      }
+      const v = this.warlocks[wl.id]!;
+      const x = wl.prevPos.x + (wl.pos.x - wl.prevPos.x) * alpha;
+      const z = wl.prevPos.y + (wl.pos.y - wl.prevPos.y) * alpha;
+      this.tmp.set(x, v.root.position.y + 3.6, z).project(cam);
+      if (this.tmp.z > 1) {
+        l.el.style.display = 'none';
+        continue;
+      }
+      l.el.style.display = '';
+      l.el.style.transform = `translate(${((this.tmp.x + 1) / 2) * w}px, ${((1 - this.tmp.y) / 2) * h}px) translate(-50%, -100%)`;
+      const hp = Math.max(0, Math.round(wl.hp));
+      if (hp !== l.lastHp) {
+        l.lastHp = hp;
+        const pct = hp / 100;
+        l.bar.style.width = `${pct * 100}%`;
+        l.bar.style.background = pct > 0.6 ? '#7dff6a' : pct > 0.3 ? '#ffd23a' : '#ff4a3a';
+      }
+    }
+  }
+}
+
+function lerpAngle(a: number, b: number, t: number): number {
+  let d = b - a;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return a + d * t;
+}
