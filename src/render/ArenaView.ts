@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Ring, RingState } from '../core/types';
 import { createRuneStrip, createStoneMaps, type StoneMaps } from './textures/stoneTexture';
 import type { Particles } from './Particles';
@@ -168,6 +169,8 @@ export class ArenaView {
 
     // Underside: jagged stalactites.
     const nSpikes = 2 + Math.floor(((gapA1 - gapA0) * (outer + inner)) / 6);
+    const spikes: THREE.BufferGeometry[] = [];
+    const m4 = new THREE.Matrix4();
     for (let k = 0; k < nSpikes; k++) {
       const a = gapA0 + rnd() * (gapA1 - gapA0);
       const r = (ri || 0.8) + rnd() * (ro - (ri || 0.8));
@@ -176,11 +179,14 @@ export class ArenaView {
       const cone = new THREE.ConeGeometry(rad, h, 5, 1);
       cone.rotateX(Math.PI);
       cone.rotateY(rnd() * Math.PI);
-      const m = new THREE.Mesh(cone, this.rockMat);
-      m.position.set(Math.cos(a) * r - cx, -thick - h / 2 + 0.3, Math.sin(a) * r - cz);
-      m.rotation.z = (rnd() - 0.5) * 0.25;
-      g.add(m);
+      m4.makeRotationZ((rnd() - 0.5) * 0.25).setPosition(Math.cos(a) * r - cx, -thick - h / 2 + 0.3, Math.sin(a) * r - cz);
+      cone.applyMatrix4(m4);
+      spikes.push(cone.index ? cone.toNonIndexed() : cone);
     }
+    // One draw call for all stalactites of this segment.
+    const merged = mergeGeometries(spikes);
+    if (merged) g.add(new THREE.Mesh(merged, this.rockMat));
+    spikes.forEach((x) => x.dispose());
 
     // Glowing rune band along the outer edge.
     const band = createArcBand(ro - 0.5, ro - 0.2, gapA0 + 0.02, gapA1 - 0.02, 2.6);

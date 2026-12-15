@@ -19,6 +19,14 @@ export class CameraRig {
     this.place();
   }
 
+  get focusX(): number {
+    return this.focus.x;
+  }
+
+  get focusZ(): number {
+    return this.focus.z;
+  }
+
   setAspect(aspect: number): void {
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();

@@ -16,6 +16,10 @@ import { RELICS, rollRelicOffer } from '../core/relics';
 import { Rng } from '../core/rng';
 import { PortraitRenderer } from '../render/Portraits';
 import { loadProfile, saveProfile } from './profileStore';
+import { audio, type SfxName } from '../audio/Audio';
+import type { GameEvent } from '../core/events';
+import { SettingsScreen } from '../ui/settings';
+import { loadSettings, saveSettings, type Settings } from './settings';
 import { PauseScreen } from '../ui/pause';
 import { ResultsScreen } from '../ui/results';
 import { ShopScreen } from '../ui/shop';
@@ -59,6 +63,9 @@ export class Game {
   private readonly relics: RelicScreen;
   private readonly portraits = new PortraitRenderer();
   profile: Profile;
+  settings: Settings;
+  private readonly settingsScreen: SettingsScreen;
+  private lastCountdown = -1;
   private claimingRelic = false;
   world!: World;
   match: Match | null = null;
@@ -86,12 +93,15 @@ export class Game {
 
   constructor(private readonly canvas: HTMLCanvasElement, uiRoot: HTMLElement, private readonly opts: GameOptions) {
     this.seed = opts.seed ?? (Math.random() * 1e9) | 0;
-    this.autoQuality = !opts.quality;
     this.profile = loadProfile();
+    this.settings = loadSettings();
+    const fixedQuality = opts.quality ?? (this.settings.quality === 'auto' ? undefined : this.settings.quality);
+    this.autoQuality = !fixedQuality;
     const labelRoot = document.createElement('div');
     labelRoot.className = 'labels';
     uiRoot.appendChild(labelRoot);
-    this.view = new GameView(canvas, labelRoot, opts.quality ?? 'high');
+    this.view = new GameView(canvas, labelRoot, fixedQuality ?? 'high');
+    this.setupAudio();
     this.input = new Input(canvas);
     this.hud = new Hud(uiRoot, teamHex, () => this.skipRound());
     this.menu = new MenuScreen(uiRoot, {
@@ -99,7 +109,9 @@ export class Game {
       schools: () => this.schools.open(this.profile),
       wardrobe: () => this.openWardrobe(),
       relic: () => void this.claimRelic(),
+      settings: () => this.settingsScreen.open(this.settings),
     });
+    this.settingsScreen = new SettingsScreen(uiRoot, (s) => this.applySettings(s), () => this.settingsScreen.close());
     this.schools = new SchoolsScreen(
       uiRoot,
       (id) => {
@@ -114,9 +126,10 @@ export class Game {
       uiRoot,
       (id) => {
         if (buyOrEquipSkin(this.profile, id)) {
+          audio.play('buy');
           this.persist();
           this.openWardrobe();
-        }
+        } else audio.play('deny');
       },
       () => this.wardrobe.close(),
     );
@@ -133,26 +146,35 @@ export class Game {
     this.results = new ResultsScreen(uiRoot, teamHex, () => this.startMatch(), () => this.toMenu());
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Escape') {
+        this.settingsScreen.close();
         this.schools.close();
         this.wardrobe.close();
         this.relics.close();
       }
     });
-    this.pause = new PauseScreen(uiRoot, () => this.setPaused(false), () => this.toMenu());
+    this.pause = new PauseScreen(
+      uiRoot,
+      () => this.setPaused(false),
+      () => this.toMenu(),
+      () => this.settingsScreen.open(this.settings),
+    );
 
     window.addEventListener('resize', () => this.resize());
     this.resize();
 
     document.addEventListener('visibilitychange', () => {
       this.hidden = document.hidden;
+      audio.setMuted('hidden', document.hidden);
       this.syncGameplayEvent();
     });
     platform.onAdStart = () => {
       this.adPaused = true;
+      audio.setMuted('ad', true);
       this.syncGameplayEvent();
     };
     platform.onAdEnd = () => {
       this.adPaused = false;
+      audio.setMuted('ad', false);
       this.last = performance.now();
       this.syncGameplayEvent();
     };
@@ -186,6 +208,7 @@ export class Game {
     this.view.rig.orbit = false;
     this.menu.render(this.profile, platform.adsAvailable);
     this.menu.show(true);
+    audio.setMood('menu');
     this.newAttractWorld();
     this.syncGameplayEvent();
   }
@@ -224,6 +247,7 @@ export class Game {
     this.hud.setVisible(this.opts.hud);
     this.view.showLabels = true;
     this.bindWorld(m.createWorld());
+    audio.setMood('fight');
     this.hud.setMatchInfo(m.currentRound, m.rounds, m.roster[m.humanId]!.gold);
     this.syncGameplayEvent();
   }
@@ -266,6 +290,7 @@ export class Game {
     this.hud.setVisible(false);
     this.view.showLabels = false;
     this.view.rig.orbit = true;
+    audio.setMood('shop');
     if (m.isOver) {
       this.state = 'results';
       const me = m.roster[m.humanId]!;
@@ -273,6 +298,7 @@ export class Game {
       const award = awardMatch(this.profile, place, me.kills, m.roster.length);
       this.persist();
       this.results.open(m, award, this.profile);
+      audio.play(place <= 3 ? 'victory' : 'defeat');
       if (m.champion.isHuman || award.rankUp) platform.happytime();
     } else {
       this.state = 'shop';
@@ -318,6 +344,7 @@ export class Game {
     const m = this.match;
     if (!m || this.state !== 'shop') return false;
     const ok = m.buy(m.humanId, item);
+    audio.play(ok ? 'buy' : 'deny');
     if (ok) this.shop.refresh();
     return ok;
   }
@@ -374,6 +401,8 @@ export class Game {
   frame(dt: number, draw = true): void {
     this.clock += dt;
     const scale = this.timeScale * (this.fastForward ? FAST_FORWARD : 1) * this.effectScale(dt);
+    audio.listenerX = this.view.rig.focusX;
+    audio.listenerZ = this.view.rig.focusZ;
     if (this.simulating) {
       this.acc += dt * scale;
       const maxSteps = this.fastForward ? MAX_STEPS * FAST_FORWARD : MAX_STEPS;
@@ -406,7 +435,13 @@ export class Game {
     }
     w.step(this.inputMap);
     const events = w.drainEvents();
+    if (w.phase === 'countdown' && this.state === 'round') {
+      const c = Math.ceil(w.fightStart - w.time);
+      if (c !== this.lastCountdown && c > 0) audio.play('countdown');
+      this.lastCountdown = c;
+    }
     if (events.length) {
+      if (!this.fastForward) this.playEventSounds(events, w);
       this.view.handleEvents(events);
       this.hud.handleEvents(events, w);
       for (const e of events) {
@@ -436,6 +471,7 @@ export class Game {
     this.slow = { left: h.duration, total: h.duration, scale: h.scale };
     this.view.setHighlight(true, h.x, h.y);
     this.hud.showHighlight(h.title, h.duration + 0.4);
+    audio.play('highlight', h.x, h.y);
   }
 
   /** Combined slow-mo / hit-stop multiplier for this real frame. */
@@ -448,6 +484,7 @@ export class Game {
       const easeOut = Math.min(1, Math.max(0, this.slow.left) / 0.35);
       const w = Math.min(easeIn, easeOut);
       k *= 1 + (this.slow.scale - 1) * w;
+      audio.setSlowmo(this.slow.left > 0 ? w : 0);
       if (this.slow.left <= 0) this.view.setHighlight(false);
     }
     if (this.hitstop > 0) {
@@ -472,6 +509,85 @@ export class Game {
   /** Debug/QA: continue from the shop. */
   debugNext(): void {
     this.closeShop();
+  }
+
+  private setupAudio(): void {
+    audio.setVolumes(this.settings.music, this.settings.sfx);
+    const unlock = () => {
+      audio.unlock();
+      audio.setMuted('platform', platform.platformMuted);
+    };
+    window.addEventListener('pointerdown', unlock, { capture: true });
+    window.addEventListener('keydown', unlock, { capture: true });
+    platform.onMuteChange = (m) => audio.setMuted('platform', m);
+    // UI click feedback (purchases play their own sound).
+    document.addEventListener('click', (e) => {
+      const t = e.target as HTMLElement | null;
+      if (t?.closest('button') && !t.closest('.btn-buy')) audio.play('click');
+    });
+  }
+
+  private applySettings(s: Settings): void {
+    const qualityChanged = s.quality !== this.settings.quality;
+    this.settings = s;
+    saveSettings(s);
+    audio.setVolumes(s.music, s.sfx);
+    if (qualityChanged && !this.opts.quality) {
+      this.autoQuality = s.quality === 'auto';
+      this.view.renderer.setQuality(s.quality === 'auto' ? 'high' : s.quality);
+      this.resize();
+    }
+  }
+
+  /** Map simulation events to positional sound effects. Attract mode plays quieter. */
+  private playEventSounds(events: readonly GameEvent[], w: World): void {
+    const vol = this.state === 'menu' ? 0.3 : 1;
+    const p = (n: SfxName, x?: number, z?: number, k = 1) => audio.play(n, x, z, k * vol);
+    for (const e of events) {
+      switch (e.type) {
+        case 'cast':
+          if (e.spell !== 'blink') p(e.spell, e.x, e.y);
+          break;
+        case 'blink':
+          p('blink', e.toX, e.toY);
+          break;
+        case 'hit':
+          if (e.cause === 'hook') p('hookHit', e.x, e.y);
+          else if (e.cause === 'slam') p('slam', e.x, e.y, Math.min(1.2, e.impulse / 12));
+          else p('hit', e.x, e.y, Math.min(1.4, 0.5 + e.impulse / 25) * (e.targetId === w.humanId ? 1.3 : 1));
+          break;
+        case 'projectileEnd':
+          if (e.reason === 'blocked') p('blocked', e.x, e.y);
+          else if (e.reason !== 'expire' && e.kind !== 'hook') p('explode', e.x, e.y, 0.8);
+          break;
+        case 'reflect':
+          p('reflect', e.x, e.y);
+          break;
+        case 'lavaEnter':
+          p('lava', e.x, e.y);
+          break;
+        case 'death':
+          p('death', e.x, e.y, e.id === w.humanId ? 1.4 : 1);
+          break;
+        case 'ringWarn':
+          p('ringWarn');
+          break;
+        case 'ringCollapse':
+          p('collapse');
+          break;
+        case 'runeSpawn':
+          p('runeSpawn', e.x, e.y);
+          break;
+        case 'runePickup':
+          p('rune', e.x, e.y, e.id === w.humanId ? 1.3 : 0.6);
+          break;
+        case 'roundStart':
+          p('roundStart');
+          break;
+        default:
+          break;
+      }
+    }
   }
 
   private trackPerf(dt: number): void {

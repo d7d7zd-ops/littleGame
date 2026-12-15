@@ -1,4 +1,5 @@
 import './style.css';
+import { audio } from './audio/Audio';
 import { Game } from './game/Game';
 import { platform } from './platform/crazygames';
 import type { Quality } from './render/Renderer';
@@ -20,18 +21,21 @@ async function boot(): Promise<void> {
     hud: params.get('hud') !== '0',
   });
 
-  // Debug hooks for automated screenshots / QA (harmless in production).
-  (window as unknown as { __wb: unknown }).__wb = {
-    game,
-    skip: () => game.skipToNextScreen(),
-    buy: (item: Parameters<Game['debugBuy']>[0]) => game.debugBuy(item),
-    next: () => game.debugNext(),
-    advance(seconds: number, fps = 30) {
-      const dt = 1 / fps;
-      for (let t = 0; t < seconds; t += dt) game.frame(dt, false);
-      game.frame(dt, true);
-    },
-  };
+  // Debug hooks for automated screenshots / QA, only with debug flags in the URL.
+  if (['manual', 'bots', 'debug'].some((k) => params.has(k))) {
+    (window as unknown as { __wb: unknown }).__wb = {
+      game,
+      audio,
+      skip: () => game.skipToNextScreen(),
+      buy: (item: Parameters<Game['debugBuy']>[0]) => game.debugBuy(item),
+      next: () => game.debugNext(),
+      advance(seconds: number, fps = 30) {
+        const dt = 1 / fps;
+        for (let t = 0; t < seconds; t += dt) game.frame(dt, false);
+        game.frame(dt, true);
+      },
+    };
+  }
 
   if (params.get('manual') !== '1') game.start();
   else game.frame(1 / 60, true);

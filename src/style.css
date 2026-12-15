@@ -367,3 +367,16 @@ html, body {
   .skin-grid { grid-template-columns: repeat(6, 1fr); }
   .tiles .tile-value { font-size: 18px; }
 }
+
+/* ---------------- Phase 5: settings ---------------- */
+.menu-topright { display: flex; gap: 8px; align-items: center; }
+.btn-close.gear { font-size: 20px; width: 40px; height: 40px; pointer-events: auto; }
+.settings-panel { width: min(520px, 92vw); }
+.settings-body { display: flex; flex-direction: column; gap: 14px; padding: 4px 2px; }
+.set-row { display: flex; align-items: center; gap: 12px; font-weight: 800; }
+.set-label { width: 120px; font-size: 14px; }
+.set-row input[type='range'] { flex: 1; accent-color: #ff9a2a; }
+.set-val { width: 44px; text-align: right; font-size: 13px; opacity: .85; }
+.seg { display: flex; gap: 4px; flex: 1; }
+.seg-btn { flex: 1; font: inherit; font-size: 11px; font-weight: 900; letter-spacing: 1px; padding: 7px 4px; border-radius: 8px; cursor: pointer; color: #ffe8d0; background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 200, 150, .25); }
+.seg-btn.on { color: #2a0a00; background: linear-gradient(180deg, #ffe08a, #ffaa3a); }

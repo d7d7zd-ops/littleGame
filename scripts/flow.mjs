@@ -65,6 +65,20 @@ async function run(width, height, tag) {
   await shot('wardrobe');
   await page.click('.wardrobe .btn-close');
 
+  // Settings: change volume + quality, persisted.
+  await page.click('.gear');
+  await page.waitForTimeout(250);
+  await page.click('.settings .seg-btn:nth-child(3)');
+  await page.$eval('.settings input[type=range]', (i) => {
+    i.value = '25';
+    i.dispatchEvent(new Event('input'));
+  });
+  await shot('settings');
+  const set = await page.evaluate(() => ({ ...window.__wb.game.settings, q: window.__wb.game.view.renderer.quality }));
+  // ?q= in the URL pins the renderer tier, so only the stored setting is checked here.
+  assert(set.quality === 'medium' && set.music === 0.25, `${tag}: settings saved (quality ${set.quality}, music ${set.music})`);
+  await page.click('.settings .btn-close');
+
   // Rewarded ad → relic.
   await page.click('.relic-btn');
   await page.waitForSelector('.relics:not(.hidden)', { timeout: 5000 });
@@ -80,6 +94,9 @@ async function run(width, height, tag) {
   await page.click('.menu-play');
   assert((await st()).state === 'round', `${tag}: PLAY starts round 1`);
   assert((await prof()).pendingRelic === null, `${tag}: relic consumed by the match`);
+  await page.evaluate(() => window.__wb.advance(4));
+  const au = await page.evaluate(() => ({ state: window.__wb.audio.state, played: window.__wb.audio.played }));
+  assert(au.state === 'running' && au.played > 3, `${tag}: audio running after gesture (${au.played} sfx played)`);
   await page.evaluate(() => window.__wb.advance(4));
   await shot('round1');
   await page.evaluate(() => window.__wb.skip());
@@ -126,9 +143,11 @@ async function run(width, height, tag) {
       if (r === 2 || r === 4) {
         const ad = await page.$('.fake-ad');
         assert(!!ad, `${tag}: midgame ad plays after round ${r}`);
+        assert(await page.evaluate(() => window.__wb.audio.muted), `${tag}: audio muted during ad`);
         await page.waitForTimeout(1500);
       }
       await page.waitForSelector('.shop:not(.hidden)', { timeout: 5000 });
+      if (r === 2) assert(!(await page.evaluate(() => window.__wb.audio.muted)), `${tag}: audio unmuted after ad`);
       await page.keyboard.press('Enter');
     }
   }

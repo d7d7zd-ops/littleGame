@@ -246,6 +246,9 @@ export class GameView {
     this.time += dt;
     const t = this.time;
 
+    const q = this.renderer.quality;
+    this.particles.budget = q === 'low' ? 0.45 : q === 'medium' ? 0.75 : 1;
+
     // Arena + lava.
     this.arena.update(dt, world.arena.rings);
     this.lavaMat.uniforms.uTime!.value = t;

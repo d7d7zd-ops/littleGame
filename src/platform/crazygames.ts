@@ -18,6 +18,8 @@ interface CGSdk {
     gameplayStart(): void;
     gameplayStop(): void;
     happytime(): void;
+    settings?: { muteAudio?: boolean };
+    addSettingsChangeListener?(cb: (s: { muteAudio?: boolean }) => void): void;
   };
   ad: { requestAd(type: AdType, cb: AdCallbacks): void };
   data?: { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void };
@@ -36,6 +38,14 @@ class CrazyGamesPlatform {
   /** Listeners notified when an ad starts/ends (mute audio + pause sim). */
   onAdStart: () => void = () => {};
   onAdEnd: () => void = () => {};
+  /** Platform-level "mute audio" setting changed. */
+  onMuteChange: (muted: boolean) => void = () => {};
+
+  /** CrazyGames platform mute setting (false when unavailable). */
+  get platformMuted(): boolean {
+    return !!this.sdk?.game.settings?.muteAudio;
+  }
+
   /** Dev/QA: simulate ads when the SDK is unavailable (?fakeads=1). */
   fakeAds = false;
 
@@ -54,6 +64,11 @@ class CrazyGamesPlatform {
     try {
       await sdk.init();
       this.sdk = sdk;
+      try {
+        sdk.game.addSettingsChangeListener?.((s) => this.onMuteChange(!!s.muteAudio));
+      } catch {
+        /* optional API */
+      }
     } catch (e) {
       console.warn('[cg] SDK init failed', e);
       this.sdk = null;

@@ -64,6 +64,8 @@ export class Particles {
   private readonly grav: Float32Array;
   private readonly drag: Float32Array;
   private cursor = 0;
+  /** Fraction of requested particles actually emitted (quality tiers). */
+  budget = 1;
   private readonly geo: THREE.BufferGeometry;
   readonly material: THREE.ShaderMaterial;
 
@@ -119,7 +121,8 @@ export class Particles {
     }
     const ce = o.colorEnd ?? [o.color[0] * 0.3, o.color[1] * 0.1, o.color[2] * 0.05];
     const j = o.jitter ?? 0;
-    for (let n = 0; n < o.count; n++) {
+    const count = o.count > 1 ? Math.max(1, Math.round(o.count * this.budget)) : this.budget >= 1 || Math.random() < this.budget ? 1 : 0;
+    for (let n = 0; n < count; n++) {
       const i = this.cursor;
       this.cursor = (this.cursor + 1) % this.max;
       // Random unit vector.

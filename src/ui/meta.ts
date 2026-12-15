@@ -32,6 +32,7 @@ export interface MenuActions {
   schools(): void;
   wardrobe(): void;
   relic(): void;
+  settings(): void;
 }
 
 /** Title screen over the attract-mode brawl: play, rank, essence, school, wardrobe, relic. */
@@ -59,7 +60,9 @@ export class MenuScreen {
   render(p: Profile, adsAvailable: boolean): void {
     this.top.replaceChildren();
     const ess = el('div', 'essence-pill', `◆ ${p.essence} Essence`);
-    this.top.append(rankBadge(p.trophies), ess);
+    const right = el('div', 'menu-topright');
+    right.append(ess, button('btn btn-close gear', '⚙', () => this.actions.settings()));
+    this.top.append(rankBadge(p.trophies), right);
     this.row.replaceChildren();
     const school = SCHOOLS[p.school];
     const sb = button('menu-sub', '', () => this.actions.schools());

@@ -11,7 +11,9 @@
     "lint": "eslint src tests",
     "test": "vitest run",
     "shots": "node scripts/screenshot.mjs",
-    "flow": "node scripts/flow.mjs"
+    "flow": "node scripts/flow.mjs",
+    "promo": "node scripts/promo.mjs",
+    "package": "npm run build && node scripts/package.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"
