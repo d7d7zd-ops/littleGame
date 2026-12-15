@@ -185,10 +185,10 @@ export function createStoneMaps(size = 512, seed = 1337): StoneMaps {
 
   // Carved runes in some stones: dark groove in colour, low height in bump, ember glow in emissive.
   for (const p of pts) {
-    if (rnd() > 0.13) continue;
+    if (rnd() > 0.04) continue;
     const cx = p.x * size;
     const cy = p.y * size;
-    const s = size / cells * 0.32;
+    const s = (size / cells) * 0.62;
     const glyphSeed = Math.floor(rnd() * 1e9);
     const draw = (ctx: CanvasRenderingContext2D, style: string, w: number, blur = 0) => {
       ctx.save();
@@ -200,9 +200,9 @@ export function createStoneMaps(size = 512, seed = 1337): StoneMaps {
       drawRune(ctx, cx, cy, s, mulberry(glyphSeed));
       ctx.restore();
     };
-    draw(cctx, 'rgba(20,8,4,0.95)', 4);
-    draw(bctx, 'rgba(0,0,0,1)', 4);
-    draw(ectx, 'rgba(255,120,40,1)', 2.2, 8);
+    draw(cctx, 'rgba(20,8,4,0.95)', 6);
+    draw(bctx, 'rgba(0,0,0,1)', 6);
+    draw(ectx, 'rgba(255,120,40,1)', 3.4, 12);
   }
 
   const mk = (c: HTMLCanvasElement, srgb: boolean) => {

@@ -122,6 +122,7 @@ async function run(width, height, tag) {
   await shot('shop');
   assert(!!(await page.$('.shop .shop-tip')), `${tag}: first shop shows a tip`);
   // Buy through the real UI buttons: first enabled UNLOCK, then first enabled upgrade.
+  const before = (await st()).loadout.length;
   const unlocked = await page.evaluate(() => {
     const b = [...document.querySelectorAll('.shop .btn-buy.unlock')].find((x) => !x.disabled);
     if (!b) return false;
@@ -129,7 +130,7 @@ async function run(width, height, tag) {
     return true;
   });
   const s2 = await st();
-  assert(unlocked && s2.loadout.length === 3, `${tag}: unlock via UI → ${s2.loadout.join(',')}`);
+  assert(unlocked && s2.loadout.length === before + 1, `${tag}: unlock via UI → ${s2.loadout.join(',')}`);
   await page.evaluate(() => {
     const b = [...document.querySelectorAll('.shop .up-row .btn-buy')].find((x) => !x.disabled);
     b?.click();
@@ -141,7 +142,8 @@ async function run(width, height, tag) {
   assert(s.state === 'round' && s.round === 1, `${tag}: NEXT ROUND starts round 2`);
   await page.evaluate(() => window.__wb.advance(3));
   const slots = await page.$$eval('.hud-spells .spell', (x) => x.length);
-  assert(slots === 3, `${tag}: HUD shows ${slots} spell slots`);
+  const want = (await st()).loadout.length;
+  assert(slots === want, `${tag}: HUD shows ${slots}/${want} spell slots`);
   await shot('round2-hud');
   // Pause.
   await page.keyboard.press('Escape');

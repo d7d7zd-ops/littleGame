@@ -60,6 +60,7 @@ export class ArenaView {
       metalness: 0.0,
       flatShading: true,
     });
+    addMacroVariation(this.sideMat);
     this.rockMat = new THREE.MeshStandardMaterial({
       color: new THREE.Color(0.16, 0.13, 0.14),
       roughness: 0.95,
@@ -84,6 +85,7 @@ export class ArenaView {
       metalness: 0.05,
       flatShading: true,
     });
+    addMacroVariation(topMat);
     const bandMat = new THREE.MeshBasicMaterial({
       color: BAND_SOLID.clone(),
       alphaMap: this.runeStrip,
@@ -322,6 +324,41 @@ export class ArenaView {
       s.falling = false;
     }
   }
+}
+
+/**
+ * Breaks up texture tiling: a large-scale world-space value-noise tint (brightness + slight
+ * warm/cool shift + soot patches) multiplied into the material's diffuse colour.
+ */
+function addMacroVariation(mat: THREE.MeshStandardMaterial): void {
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vMacroPos;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMacroPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vMacroPos;
+        float mHash(vec2 p) { p = fract(p * vec2(234.34, 435.345)); p += dot(p, p + 34.23); return fract(p.x * p.y); }
+        float mNoise(vec2 p) {
+          vec2 i = floor(p); vec2 f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(mix(mHash(i), mHash(i + vec2(1, 0)), u.x), mix(mHash(i + vec2(0, 1)), mHash(i + vec2(1, 1)), u.x), u.y);
+        }`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        {
+          vec2 q = vMacroPos.xz;
+          float n = mNoise(q * 0.07) * 0.6 + mNoise(q * 0.19 + 7.3) * 0.3 + mNoise(q * 0.55 + 2.1) * 0.1;
+          float soot = smoothstep(0.62, 0.8, mNoise(q * 0.11 + 19.0));
+          vec3 tint = mix(vec3(0.55, 0.6, 0.72), vec3(1.35, 1.18, 1.0), smoothstep(0.28, 0.72, n));
+          diffuseColor.rgb *= tint * (1.0 - soot * 0.45);
+        }`,
+      );
+  };
+  mat.customProgramCacheKey = () => 'macro-stone';
 }
 
 function mulberry(seed: number) {

@@ -1,10 +1,14 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Warlock } from '../core/types';
 import { teamColor } from './palette';
 import type { Particles } from './Particles';
 import type { Shockwaves } from './Shockwaves';
 import { RUNE_COLORS } from './RuneView';
 import { SKINS, type SkinDef } from '../core/meta';
+import { createGlowTexture } from './textures/stoneTexture';
+
+let glowTex: THREE.Texture | null = null;
 
 export const LAVA_Y = -3.0;
 /** Visual scale of the model relative to its collision circle. */
@@ -57,6 +61,7 @@ export class WarlockView {
   private readonly yaw = new THREE.Group();
   private readonly staff = new THREE.Group();
   private readonly hat = new THREE.Group();
+  private readonly faceGlow: THREE.Sprite;
   private readonly shield: THREE.Mesh;
   private readonly shieldMat: THREE.ShaderMaterial;
   private readonly ward: THREE.Mesh;
@@ -111,8 +116,27 @@ export class WarlockView {
 
     // Cloak layers (lathe profiles: [radius, y] from neck down to hem). Bell-shaped, tattered, floating.
     this.addCloth([[0.16, 0.9], [0.44, 0.5], [0.5, 0.16], [0.4, -0.12]], liningMat, 10, 0.16);
-    this.addCloth([[0.24, 1.36], [0.42, 1.18], [0.62, 0.62], [0.54, 0.04]], outerMat, 12, 0.2);
-    this.addCloth([[0.3, 1.44], [0.52, 1.3], [0.74, 0.98], [0.78, 0.82]], shawlMat, 10, 0.12);
+    this.addCloth([[0.24, 1.36], [0.42, 1.18], [0.64, 0.6], [0.6, -0.06]], outerMat, 14, 0.26);
+    // Wide shoulder mantle: gives a readable silhouette from the overhead camera.
+    this.addCloth([[0.28, 1.46], [0.66, 1.33], [0.94, 1.1], [0.97, 0.95]], shawlMat, 12, 0.14);
+    const trimMat = new THREE.MeshBasicMaterial({ color: c.clone().multiplyScalar(1.7) });
+    // Mantle + hem trims share one draw call.
+    const t1 = new THREE.TorusGeometry(0.93, 0.03, 3, 28).rotateX(Math.PI / 2).translate(0, 1.0, 0);
+    const t2 = new THREE.TorusGeometry(0.6, 0.025, 3, 24).rotateX(Math.PI / 2).translate(0, 0.02, 0);
+    this.yaw.add(new THREE.Mesh(mergeGeometries([t1, t2])!, trimMat));
+
+    // High collar flaps behind the head.
+    const flaps: THREE.BufferGeometry[] = [];
+    const m4 = new THREE.Matrix4();
+    for (let i = 0; i < 5; i++) {
+      const a = Math.PI * (0.62 + i * 0.19); // arc behind the head (-X side)
+      m4.makeRotationFromEuler(new THREE.Euler(Math.sin(a) * 0.5, 0, -Math.cos(a) * 0.5)).setPosition(Math.cos(a) * 0.36, 1.62, Math.sin(a) * 0.36);
+      flaps.push(new THREE.ConeGeometry(0.12, 0.55, 3).toNonIndexed().applyMatrix4(m4));
+    }
+    const collar = new THREE.Mesh(mergeGeometries(flaps)!, shawlMat);
+    collar.castShadow = true;
+    this.yaw.add(collar);
+
 
     // Hood: open-fronted shell + black void inside.
     const hoodGeo = new THREE.SphereGeometry(0.43, 9, 7, Math.PI + 0.75, Math.PI * 2 - 1.5, 0, Math.PI * 0.8);
@@ -133,9 +157,9 @@ export class WarlockView {
 
     // Eyes.
     this.eyeMat = new THREE.MeshBasicMaterial({
-      color: (skin.eyes ? new THREE.Color(skin.eyes) : c.clone().lerp(new THREE.Color(1, 1, 1), 0.35)).multiplyScalar(6),
+      color: (skin.eyes ? new THREE.Color(skin.eyes) : c.clone().lerp(new THREE.Color(1, 1, 1), 0.35)).multiplyScalar(8),
     });
-    const eyeGeo = new THREE.SphereGeometry(0.055, 6, 4);
+    const eyeGeo = new THREE.SphereGeometry(0.075, 6, 4);
     for (const side of [-1, 1]) {
       const e = new THREE.Mesh(eyeGeo, this.eyeMat);
       // The skull mask sits in front of the hood void, so its eyes come forward too.
@@ -143,6 +167,20 @@ export class WarlockView {
       e.scale.set(0.6, 1.25, 1);
       this.yaw.add(e);
     }
+    // Soft glow spilling out of the hood so the face reads from above.
+    glowTex ??= createGlowTexture();
+    this.faceGlow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: glowTex,
+        color: this.eyeMat.color.clone().multiplyScalar(0.18),
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        transparent: true,
+      }),
+    );
+    this.faceGlow.position.set(0.5, 1.5, 0);
+    this.faceGlow.scale.setScalar(0.9);
+    this.yaw.add(this.faceGlow);
 
     // Hat (style depends on skin).
     const bandMat = new THREE.MeshBasicMaterial({ color: c.clone().multiplyScalar(2.2) });
@@ -156,7 +194,7 @@ export class WarlockView {
       hat.add(band);
     }
     hat.position.set(-0.06, 1.88, 0);
-    hat.rotation.set(0.16, 0, 0.24);
+    hat.rotation.set(0.18, 0, 0.3);
     this.yaw.add(hat);
 
     // Floating crystal staff.
@@ -285,8 +323,9 @@ export class WarlockView {
         break;
       }
       default: {
-        brim(0.66);
-        add(bentConeGeometry(0.4, 1.7, 9, 8, 0.75), hatMat, (m) => (m.position.y = 0.02));
+        brim(0.74);
+        add(bentConeGeometry(0.42, 2.05, 9, 9, 1.0), hatMat, (m) => (m.position.y = 0.02));
+        add(new THREE.TorusGeometry(0.76, 0.022, 3, 24), glow, (m) => (m.rotation.x = Math.PI / 2));
       }
     }
   }
@@ -328,7 +367,7 @@ export class WarlockView {
   onHit(impulse: number): void {
     this.flash = Math.min(1, 0.45 + impulse * 0.025);
     // Impact squash, then the launch stretches the body along the flight.
-    this.squashVel += Math.min(6, impulse * 0.22);
+    this.squashVel += Math.min(8, impulse * 0.3);
   }
 
   onCast(): void {
@@ -386,7 +425,7 @@ export class WarlockView {
         if (this.tumbleFlips > 0) this.hatPop = 1;
       }
       const p = 1 - w.tumble / w.tumbleMax;
-      const h = Math.min(3.4, Math.max(0, (w.tumbleMax - 0.3) * 2.6));
+      const h = Math.min(4.2, Math.max(0, (w.tumbleMax - 0.3) * 3.1));
       arc = h * 4 * p * (1 - p);
       const ease = 1 - Math.pow(1 - p, 2.2);
       this.tumbleAngle = this.tumbleFlips > 0 ? ease * this.tumbleFlips * Math.PI * 2 : Math.sin(p * Math.PI) * 0.7;
@@ -395,7 +434,7 @@ export class WarlockView {
       while (this.trailAcc > 1) {
         this.trailAcc -= 1;
         this.particles.emit({
-          x, y: this.y + arc + 1.0, z, count: 1, speed: 0.4, life: [0.25, 0.5], size: [0.35, 0.6],
+          x, y: this.y + arc + 1.0, z, count: 2, speed: 0.4, life: [0.35, 0.75], size: [0.45, 0.8],
           color: this.trailColor ?? [this.color.r * 3, this.color.g * 3, this.color.b * 3], gravity: 0, jitter: 0.3,
         });
       }
@@ -421,7 +460,7 @@ export class WarlockView {
     // Squash/stretch spring.
     this.squashVel += (-90 * this.squash - 11 * this.squashVel) * dt;
     this.squash += this.squashVel * dt;
-    this.squash = Math.max(-0.4, Math.min(0.4, this.squash));
+    this.squash = Math.max(-0.42, Math.min(0.5, this.squash));
     const sq = 1 + this.squash;
     this.yaw.scale.set(1 / Math.sqrt(sq), sq, 1 / Math.sqrt(sq));
 
@@ -430,13 +469,13 @@ export class WarlockView {
       this.hatPop = w.tumble > 0 ? 1 : Math.max(0, this.hatPop - dt * 3);
       const p = w.tumbleMax > 0 && w.tumble > 0 ? 1 - w.tumble / w.tumbleMax : 1;
       this.hatSpin += dt * 13 * this.hatPop;
-      const lift = Math.sin(Math.min(1, p) * Math.PI) * 1.3 * this.hatPop;
+      const lift = Math.sin(Math.min(1, p) * Math.PI) * 2.1 * this.hatPop;
       this.hat.position.set(-0.06 - lift * 0.3, 1.88 + lift, 0);
       this.hat.rotation.set(0.16 + this.hatSpin, 0, 0.24 + lift * 0.6);
     } else {
       this.hatSpin = 0;
       this.hat.position.set(-0.06, 1.88, 0);
-      this.hat.rotation.set(0.16, 0, 0.24);
+      this.hat.rotation.set(0.18, 0, 0.3);
     }
 
     this.root.position.set(x, this.y + arc, z);
