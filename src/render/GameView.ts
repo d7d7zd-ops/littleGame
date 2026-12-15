@@ -170,7 +170,7 @@ export class GameView {
           break;
         }
         case 'projectileEnd':
-          if (e.kind !== 'hook' || e.reason !== 'hit') this.projectiles.burst(e.kind, e.x, e.y, e.reason !== 'expire');
+          if (e.kind !== 'hook' || e.reason !== 'hit') this.projectiles.burst(e.kind, e.x, e.y, e.reason !== 'expire', e.projId);
           if (e.reason === 'blocked') this.waves.spawn(e.x, 1.1, e.y, 0.3, 1.8, 0.3, [1.2, 1.2, 1.5]);
           break;
         case 'reflect':

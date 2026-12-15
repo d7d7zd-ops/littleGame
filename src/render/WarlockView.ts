@@ -4,6 +4,7 @@ import { teamColor } from './palette';
 import type { Particles } from './Particles';
 import type { Shockwaves } from './Shockwaves';
 import { RUNE_COLORS } from './RuneView';
+import { SKINS, type SkinDef } from '../core/meta';
 
 export const LAVA_Y = -3.0;
 /** Visual scale of the model relative to its collision circle. */
@@ -90,17 +91,23 @@ export class WarlockView {
   private lastX = 0;
   private lastZ = 0;
   readonly isPlayer: boolean;
+  private readonly trailColor: [number, number, number] | null;
 
   constructor(w: Warlock, private readonly particles: Particles, private readonly waves: Shockwaves) {
     this.isPlayer = w.isPlayer;
     this.color = teamColor(w.colorIndex).clone();
     const c = this.color;
 
-    const dark = new THREE.Color(0.05, 0.045, 0.07).lerp(c, 0.22);
+    const skin = SKINS[w.skin] ?? SKINS.apprentice;
+    const trim = skin.trim ? new THREE.Color(skin.trim) : null;
+    const tc = skin.trail ? new THREE.Color(skin.trail) : null;
+    this.trailColor = tc ? [tc.r * 4, tc.g * 4, tc.b * 4] : null;
+    const dark = skin.cloak ? new THREE.Color(skin.cloak) : new THREE.Color(0.05, 0.045, 0.07).lerp(c, 0.22);
     const outerMat = this.makeCloth(dark, 0.85);
-    const shawlMat = this.makeCloth(c.clone().multiplyScalar(0.62), 0.7);
-    const liningMat = this.makeCloth(new THREE.Color(0.22, 0.02, 0.06).lerp(c, 0.12), 0.9);
-    const hatMat = this.makeCloth(new THREE.Color(0.06, 0.05, 0.08).lerp(c, 0.4), 0.75);
+    // Skins keep a strip of team colour in the shawl so teams stay readable.
+    const shawlMat = this.makeCloth(trim ? dark.clone().lerp(trim, 0.38) : c.clone().multiplyScalar(0.62), 0.7);
+    const liningMat = this.makeCloth(new THREE.Color(0.22, 0.02, 0.06).lerp(trim ?? c, trim ? 0.3 : 0.12), 0.9);
+    const hatMat = this.makeCloth(skin.cloak ? dark.clone().lerp(trim!, 0.12) : new THREE.Color(0.06, 0.05, 0.08).lerp(c, 0.4), 0.75);
 
     // Cloak layers (lathe profiles: [radius, y] from neck down to hem). Bell-shaped, tattered, floating.
     this.addCloth([[0.16, 0.9], [0.44, 0.5], [0.5, 0.16], [0.4, -0.12]], liningMat, 10, 0.16);
@@ -125,30 +132,29 @@ export class WarlockView {
     this.yaw.add(peak);
 
     // Eyes.
-    this.eyeMat = new THREE.MeshBasicMaterial({ color: c.clone().lerp(new THREE.Color(1, 1, 1), 0.35).multiplyScalar(6) });
+    this.eyeMat = new THREE.MeshBasicMaterial({
+      color: (skin.eyes ? new THREE.Color(skin.eyes) : c.clone().lerp(new THREE.Color(1, 1, 1), 0.35)).multiplyScalar(6),
+    });
     const eyeGeo = new THREE.SphereGeometry(0.055, 6, 4);
     for (const side of [-1, 1]) {
       const e = new THREE.Mesh(eyeGeo, this.eyeMat);
-      e.position.set(0.33, 1.52, side * 0.11);
+      // The skull mask sits in front of the hood void, so its eyes come forward too.
+      e.position.set(skin.hat === 'skull' ? 0.49 : 0.33, 1.52, side * 0.11);
       e.scale.set(0.6, 1.25, 1);
       this.yaw.add(e);
     }
 
-    // Crooked witch hat.
-    const hat = this.hat;
-    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.7, 0.05, 11), hatMat);
-    brim.castShadow = true;
-    hat.add(brim);
-    const coneGeo = bentConeGeometry(0.4, 1.7, 9, 8, 0.75);
-    const cone = new THREE.Mesh(coneGeo, hatMat);
-    cone.castShadow = true;
-    cone.position.y = 0.02;
-    hat.add(cone);
+    // Hat (style depends on skin).
     const bandMat = new THREE.MeshBasicMaterial({ color: c.clone().multiplyScalar(2.2) });
-    const band = new THREE.Mesh(new THREE.TorusGeometry(0.37, 0.04, 4, 14), bandMat);
-    band.rotation.x = Math.PI / 2;
-    band.position.y = 0.1;
-    hat.add(band);
+    const trimGlow = new THREE.MeshBasicMaterial({ color: (trim ?? c).clone().multiplyScalar(3) });
+    this.buildHat(skin, hatMat, trimGlow);
+    const hat = this.hat;
+    if (skin.hat !== 'horns' && skin.hat !== 'skull') {
+      const band = new THREE.Mesh(new THREE.TorusGeometry(skin.hat === 'spire' ? 0.31 : 0.37, 0.04, 4, 14), bandMat);
+      band.rotation.x = Math.PI / 2;
+      band.position.y = 0.1;
+      hat.add(band);
+    }
     hat.position.set(-0.06, 1.88, 0);
     hat.rotation.set(0.16, 0, 0.24);
     this.yaw.add(hat);
@@ -212,6 +218,77 @@ export class WarlockView {
   /** The ground sigil lives in world space (added to scene by owner). */
   get sigilMesh(): THREE.Mesh {
     return this.sigil;
+  }
+
+  private buildHat(skin: SkinDef, hatMat: THREE.Material, glow: THREE.Material): void {
+    const hat = this.hat;
+    const add = (geo: THREE.BufferGeometry, mat: THREE.Material, setup?: (m: THREE.Mesh) => void) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.castShadow = mat !== glow;
+      setup?.(m);
+      hat.add(m);
+      return m;
+    };
+    const brim = (r: number) => add(new THREE.CylinderGeometry(r, r + 0.04, 0.05, 11), hatMat);
+    switch (skin.hat) {
+      case 'crown': {
+        brim(0.52);
+        add(bentConeGeometry(0.36, 0.95, 9, 6, 0.25), hatMat, (m) => (m.position.y = 0.02));
+        for (let i = 0; i < 7; i++) {
+          const a = (i / 7) * Math.PI * 2;
+          add(new THREE.ConeGeometry(0.075, 0.42 + (i % 2) * 0.18, 4), glow, (m) => {
+            m.position.set(Math.cos(a) * 0.4, 0.22, Math.sin(a) * 0.4);
+            m.rotation.set(Math.sin(a) * 0.35, 0, -Math.cos(a) * 0.35);
+          });
+        }
+        break;
+      }
+      case 'spire': {
+        brim(0.6);
+        add(bentConeGeometry(0.33, 2.05, 8, 8, 0.08), hatMat, (m) => (m.position.y = 0.02));
+        add(new THREE.OctahedronGeometry(0.16, 0), glow, (m) => {
+          m.position.set(-0.05, 2.12, 0);
+          m.scale.set(1, 1.8, 1);
+        });
+        break;
+      }
+      case 'horns': {
+        const bone = new THREE.MeshStandardMaterial({ color: 0x2a2030, roughness: 0.5, flatShading: true, emissive: 0x3a0a5a, emissiveIntensity: 0.5 });
+        for (const side of [-1, 1]) {
+          add(bentConeGeometry(0.12, 0.95, 6, 6, 0.5), bone, (m) => {
+            m.position.set(0.05, -0.05, side * 0.24);
+            m.rotation.set(side * 0.75, 0, 0.35);
+          });
+        }
+        break;
+      }
+      case 'halo': {
+        brim(0.62);
+        add(bentConeGeometry(0.36, 1.45, 9, 7, 0.3), hatMat, (m) => (m.position.y = 0.02));
+        add(new THREE.TorusGeometry(0.45, 0.035, 4, 20), glow, (m) => {
+          m.position.set(-0.08, 1.05, 0);
+          m.rotation.set(Math.PI / 2 + 0.25, 0.15, 0);
+          m.name = 'skinHalo';
+        });
+        break;
+      }
+      case 'skull': {
+        const boneMat = new THREE.MeshStandardMaterial({ color: 0xd8dcc8, roughness: 0.6, flatShading: true });
+        for (let i = 0; i < 3; i++) {
+          add(new THREE.ConeGeometry(0.07, 0.4, 4), boneMat, (m) => m.position.set(-0.05 - i * 0.12, 0.1, (i - 1) * 0.17));
+        }
+        // Bone mask in the hood (eyes glow through it).
+        const mask = new THREE.Mesh(new THREE.IcosahedronGeometry(0.25, 0), boneMat);
+        mask.position.set(0.36, 1.5, 0);
+        mask.scale.set(0.45, 1.1, 1.0);
+        this.yaw.add(mask);
+        break;
+      }
+      default: {
+        brim(0.66);
+        add(bentConeGeometry(0.4, 1.7, 9, 8, 0.75), hatMat, (m) => (m.position.y = 0.02));
+      }
+    }
   }
 
   private makeCloth(col: THREE.Color, rough: number): THREE.MeshStandardMaterial {
@@ -319,7 +396,7 @@ export class WarlockView {
         this.trailAcc -= 1;
         this.particles.emit({
           x, y: this.y + arc + 1.0, z, count: 1, speed: 0.4, life: [0.25, 0.5], size: [0.35, 0.6],
-          color: [this.color.r * 3, this.color.g * 3, this.color.b * 3], gravity: 0, jitter: 0.3,
+          color: this.trailColor ?? [this.color.r * 3, this.color.g * 3, this.color.b * 3], gravity: 0, jitter: 0.3,
         });
       }
     } else {
@@ -425,6 +502,11 @@ export class WarlockView {
     this.auraAcc += dt;
     if (this.auraAcc > 0.045) {
       this.auraAcc = 0;
+      if (this.trailColor && sp > 2) {
+        this.particles.emit({ x, y: this.y + 0.15, z, count: 1, speed: 0.3, life: [0.35, 0.6], size: [0.25, 0.4], color: this.trailColor, gravity: 0.8, jitter: 0.35 });
+      }
+      const skinHalo = this.hat.getObjectByName('skinHalo');
+      if (skinHalo) skinHalo.rotation.z = time * 1.5;
       if (w.buffs.haste > 0 && sp > 1) {
         const hc = RUNE_COLORS.haste;
         this.particles.emit({ x, y: this.y + 0.25, z, count: 2, speed: 0.5, life: [0.3, 0.55], size: [0.3, 0.5], color: hc, gravity: 0.5, jitter: 0.5 });

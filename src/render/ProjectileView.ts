@@ -7,6 +7,7 @@ const MAX_LINKS = 600;
 
 interface PView {
   kind: Projectile['kind'];
+  look: string;
   group: THREE.Group;
   core: THREE.Mesh;
   shell: THREE.Mesh;
@@ -25,7 +26,7 @@ interface Look {
   glowScale: number;
 }
 
-const LOOKS: Record<Projectile['kind'], Look> = {
+const LOOKS: Record<string, Look> = {
   fireball: {
     core: new THREE.Color(7, 3.2, 0.9), shell: new THREE.Color(3.2, 0.7, 0.08), glow: new THREE.Color(2.6, 0.9, 0.15),
     trail: [6, 2.0, 0.35], trailEnd: [1.0, 0.06, 0.0], coreScale: 0.32, glowScale: 3.0,
@@ -33,6 +34,19 @@ const LOOKS: Record<Projectile['kind'], Look> = {
   homing: {
     core: new THREE.Color(4.5, 3.0, 7.5), shell: new THREE.Color(1.6, 0.4, 3.6), glow: new THREE.Color(1.5, 0.5, 3.0),
     trail: [2.8, 1.2, 6.5], trailEnd: [0.5, 0.05, 1.2], coreScale: 0.26, glowScale: 2.4,
+  },
+  // School-tinted fireballs.
+  'fireball:gale': {
+    core: new THREE.Color(4.5, 7, 6.5), shell: new THREE.Color(0.6, 2.6, 2.2), glow: new THREE.Color(0.6, 2.2, 2.0),
+    trail: [2.2, 5.5, 4.8], trailEnd: [0.1, 0.5, 0.5], coreScale: 0.32, glowScale: 3.0,
+  },
+  'fireball:arcane': {
+    core: new THREE.Color(6, 3, 7.5), shell: new THREE.Color(2.6, 0.5, 3.2), glow: new THREE.Color(2.2, 0.6, 2.8),
+    trail: [5, 1.6, 6], trailEnd: [0.8, 0.05, 1.0], coreScale: 0.32, glowScale: 3.0,
+  },
+  'fireball:bulwark': {
+    core: new THREE.Color(7.5, 6, 3), shell: new THREE.Color(3.2, 2.2, 0.4), glow: new THREE.Color(2.6, 1.9, 0.4),
+    trail: [6, 4.2, 1.2], trailEnd: [1.0, 0.5, 0.0], coreScale: 0.32, glowScale: 3.0,
   },
   hook: {
     core: new THREE.Color(1.2, 1.6, 2.2), shell: new THREE.Color(0.4, 1.4, 2.6), glow: new THREE.Color(0.5, 1.2, 2.2),
@@ -44,10 +58,10 @@ const LOOKS: Record<Projectile['kind'], Look> = {
 export class ProjectileViews {
   readonly group = new THREE.Group();
   private readonly views = new Map<number, PView>();
-  private readonly pools: Record<Projectile['kind'], PView[]> = { fireball: [], homing: [], hook: [] };
+  private readonly pools = new Map<string, PView[]>();
   private readonly coreGeo = new THREE.IcosahedronGeometry(1, 1);
   private readonly hookGeo = new THREE.ConeGeometry(0.55, 1.3, 4);
-  private readonly mats = new Map<Projectile['kind'], { core: THREE.Material; shell: THREE.Material; glow: THREE.SpriteMaterial }>();
+  private readonly mats = new Map<string, { core: THREE.Material; shell: THREE.Material; glow: THREE.SpriteMaterial }>();
   private readonly links: THREE.InstancedMesh;
   private readonly m4 = new THREE.Matrix4();
   private readonly q = new THREE.Quaternion();
@@ -55,7 +69,7 @@ export class ProjectileViews {
   private readonly s = new THREE.Vector3();
 
   constructor(glowTex: THREE.Texture, private readonly particles: Particles) {
-    for (const kind of Object.keys(LOOKS) as Projectile['kind'][]) {
+    for (const kind of Object.keys(LOOKS)) {
       const L = LOOKS[kind];
       this.mats.set(kind, {
         core: new THREE.MeshBasicMaterial({ color: L.core }),
@@ -74,14 +88,14 @@ export class ProjectileViews {
     this.group.add(this.links);
   }
 
-  private acquire(kind: Projectile['kind']): PView {
-    const v = this.pools[kind].pop();
+  private acquire(kind: Projectile['kind'], look: string): PView {
+    const v = this.pools.get(look)?.pop();
     if (v) {
       v.group.visible = true;
       return v;
     }
-    const m = this.mats.get(kind)!;
-    const L = LOOKS[kind];
+    const m = this.mats.get(look)!;
+    const L = LOOKS[look]!;
     const group = new THREE.Group();
     const core = new THREE.Mesh(kind === 'hook' ? this.hookGeo : this.coreGeo, kind === 'hook' ? new THREE.MeshStandardMaterial({ color: 0xb8c4d6, metalness: 1, roughness: 0.25, flatShading: true, emissive: L.shell, emissiveIntensity: 0.6 }) : m.core);
     core.scale.setScalar(kind === 'hook' ? 1 : L.coreScale);
@@ -94,7 +108,7 @@ export class ProjectileViews {
     glow.scale.setScalar(L.glowScale);
     group.add(glow);
     this.group.add(group);
-    return { kind, group, core, shell, glow, acc: 0, seen: true };
+    return { kind, look, group, core, shell, glow, acc: 0, seen: true };
   }
 
   sync(projectiles: readonly Projectile[], warlocks: readonly Warlock[], alpha: number, dt: number, time: number): void {
@@ -103,11 +117,13 @@ export class ProjectileViews {
     for (const p of projectiles) {
       let v = this.views.get(p.id);
       if (!v) {
-        v = this.acquire(p.kind);
+        const school = warlocks[p.ownerId]?.school ?? 'pyro';
+        const look = p.kind === 'fireball' && school !== 'pyro' ? `fireball:${school}` : p.kind;
+        v = this.acquire(p.kind, look);
         this.views.set(p.id, v);
       }
       v.seen = true;
-      const L = LOOKS[p.kind];
+      const L = LOOKS[v.look]!;
       const x = p.prevPos.x + (p.pos.x - p.prevPos.x) * alpha;
       const z = p.prevPos.y + (p.pos.y - p.prevPos.y) * alpha;
       const sp = Math.hypot(p.vel.x, p.vel.y) || 1;
@@ -176,15 +192,16 @@ export class ProjectileViews {
     for (const [id, v] of this.views) {
       if (!v.seen) {
         v.group.visible = false;
-        this.pools[v.kind].push(v);
+        if (!this.pools.has(v.look)) this.pools.set(v.look, []);
+        this.pools.get(v.look)!.push(v);
         this.views.delete(id);
       }
     }
   }
 
   /** Explosion burst at a projectile end. */
-  burst(kind: string, x: number, z: number, big: boolean): void {
-    const L = LOOKS[(kind as Projectile['kind']) in LOOKS ? (kind as Projectile['kind']) : 'fireball'];
+  burst(kind: string, x: number, z: number, big: boolean, projId = -1): void {
+    const L = LOOKS[this.views.get(projId)?.look ?? kind] ?? LOOKS.fireball!;
     const c = L.trail;
     this.particles.emit({
       x, y: FLY_Y, z, count: big ? 55 : 28, speed: big ? 9 : 6, spread: 0.7,

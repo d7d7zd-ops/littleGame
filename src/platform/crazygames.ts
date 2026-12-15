@@ -36,6 +36,13 @@ class CrazyGamesPlatform {
   /** Listeners notified when an ad starts/ends (mute audio + pause sim). */
   onAdStart: () => void = () => {};
   onAdEnd: () => void = () => {};
+  /** Dev/QA: simulate ads when the SDK is unavailable (?fakeads=1). */
+  fakeAds = false;
+
+  /** Whether ads can be requested at all (real SDK or simulation). */
+  get adsAvailable(): boolean {
+    return this.available || this.fakeAds;
+  }
 
   get available(): boolean {
     return this.sdk !== null && this.sdk.environment !== 'disabled';
@@ -85,6 +92,10 @@ class CrazyGamesPlatform {
   requestAd(type: AdType): Promise<boolean> {
     return new Promise((resolve) => {
       if (!this.available) {
+        if (this.fakeAds) {
+          this.simulateAd(type).then(resolve);
+          return;
+        }
         resolve(false);
         return;
       }
@@ -105,6 +116,21 @@ class CrazyGamesPlatform {
           },
         }),
       );
+    });
+  }
+
+  private simulateAd(type: AdType): Promise<boolean> {
+    return new Promise((resolve) => {
+      const el = document.createElement('div');
+      el.className = 'fake-ad';
+      el.textContent = `[simulated ${type} ad]`;
+      document.body.appendChild(el);
+      this.onAdStart();
+      setTimeout(() => {
+        el.remove();
+        this.onAdEnd();
+        resolve(true);
+      }, 1200);
     });
   }
 

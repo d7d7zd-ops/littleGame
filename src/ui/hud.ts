@@ -289,28 +289,3 @@ export class Hud {
     s.root.classList.toggle('ready', f <= 0);
   }
 }
-
-/** Title / start screen shown over the attract-mode match. */
-export class MenuScreen {
-  readonly root: HTMLDivElement;
-  constructor(parent: HTMLElement, onPlay: () => void) {
-    this.root = el('div', 'menu');
-    const title = el('div', 'menu-title');
-    title.innerHTML = '<span>WARLOCK</span><span>BRAWL</span>';
-    const tag = el('div', 'menu-tag', 'Blast rivals into the lava. Be the last warlock floating.');
-    const play = el('button', 'menu-play', 'PLAY');
-    play.addEventListener('click', (e) => {
-      e.stopPropagation();
-      onPlay();
-    });
-    const controls = el('div', 'menu-controls');
-    controls.innerHTML =
-      '<div><b>WASD</b> Move</div><div><b>LMB</b> Fireball</div><div><b>RMB</b> Hook</div><div><b>SPACE</b> Blink</div>' +
-      '<div><b>Q</b> Seeker</div><div><b>E</b> Shield Rush</div><div><b>R</b> Mirror Wall</div>';
-    this.root.append(title, tag, play, controls);
-    parent.appendChild(this.root);
-  }
-  show(v: boolean): void {
-    this.root.classList.toggle('hidden', !v);
-  }
-}

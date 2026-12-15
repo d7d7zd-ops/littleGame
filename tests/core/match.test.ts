@@ -39,12 +39,16 @@ describe('upgrades', () => {
 });
 
 describe('match', () => {
-  it('starts everyone with fireball + blink and starting gold', () => {
+  it('starts everyone with fireball + blink (+ school spell) and starting gold', () => {
     const m = new Match({ seed: 2, count: 10, humanId: 0 });
     for (const c of m.roster) {
-      expect(c.loadout).toEqual(['fireball', 'blink']);
+      expect(c.loadout.slice(0, 2)).toEqual(['fireball', 'blink']);
+      expect(c.loadout.length).toBeLessThanOrEqual(3);
       expect(c.gold).toBe(MATCH.startGold);
     }
+    // Default human school is Pyromancer: no extra spell, Fireball Power 1.
+    expect(m.roster[0]!.loadout).toEqual(['fireball', 'blink']);
+    expect(m.roster[0]!.levels.fireball.power).toBe(1);
     expect(m.roster[0]!.name).toBe('You');
     const w = m.createWorld();
     expect(w.warlocks[0]!.loadout).toEqual(['fireball', 'blink']);
@@ -76,8 +80,8 @@ describe('match', () => {
     expect(m.buy(0, { kind: 'unlock', spell: 'hook' })).toBe(false); // owned
     expect(m.buy(0, { kind: 'unlock', spell: 'wall' })).toBe(true);
     expect(m.blockReason(0, { kind: 'unlock', spell: 'homing' })).toBe('Slots full');
-    for (let i = 0; i < SHOP.maxLevel; i++) expect(m.buy(0, { kind: 'upgrade', spell: 'fireball', track: 'power' })).toBe(true);
-    expect(m.blockReason(0, { kind: 'upgrade', spell: 'fireball', track: 'power' })).toBe('Max');
+    for (let i = 0; i < SHOP.maxLevel; i++) expect(m.buy(0, { kind: 'upgrade', spell: 'fireball', track: 'range' })).toBe(true);
+    expect(m.blockReason(0, { kind: 'upgrade', spell: 'fireball', track: 'range' })).toBe('Max');
     const spent = SHOP.unlockCost * 2 + SHOP.upgradeCosts.reduce((a, b) => a + b, 0);
     expect(me.gold).toBe(1000 - spent);
     me.gold = 10;

@@ -6,6 +6,7 @@ import type { Quality } from './render/Renderer';
 async function boot(): Promise<void> {
   const params = new URLSearchParams(location.search);
   await platform.init();
+  platform.fakeAds = params.get('fakeads') === '1';
   platform.loadingStart();
 
   const canvas = document.getElementById('game') as HTMLCanvasElement;

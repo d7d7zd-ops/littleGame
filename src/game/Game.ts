@@ -8,7 +8,14 @@ import { platform } from '../platform/crazygames';
 import { GameView } from '../render/GameView';
 import { teamHex } from '../render/palette';
 import type { Quality } from '../render/Renderer';
-import { Hud, MenuScreen } from '../ui/hud';
+import { Hud } from '../ui/hud';
+import { MenuScreen, RelicScreen, SchoolsScreen, WardrobeScreen } from '../ui/meta';
+import { botSkillRange, SKIN_IDS } from '../core/meta';
+import { awardMatch, buyOrEquipSkin, isSchoolUnlocked, type Profile } from '../core/profile';
+import { RELICS, rollRelicOffer } from '../core/relics';
+import { Rng } from '../core/rng';
+import { PortraitRenderer } from '../render/Portraits';
+import { loadProfile, saveProfile } from './profileStore';
 import { PauseScreen } from '../ui/pause';
 import { ResultsScreen } from '../ui/results';
 import { ShopScreen } from '../ui/shop';
@@ -47,6 +54,12 @@ export class Game {
   private readonly shop: ShopScreen;
   private readonly results: ResultsScreen;
   private readonly pause: PauseScreen;
+  private readonly schools: SchoolsScreen;
+  private readonly wardrobe: WardrobeScreen;
+  private readonly relics: RelicScreen;
+  private readonly portraits = new PortraitRenderer();
+  profile: Profile;
+  private claimingRelic = false;
   world!: World;
   match: Match | null = null;
   state: AppState = 'menu';
@@ -74,15 +87,57 @@ export class Game {
   constructor(private readonly canvas: HTMLCanvasElement, uiRoot: HTMLElement, private readonly opts: GameOptions) {
     this.seed = opts.seed ?? (Math.random() * 1e9) | 0;
     this.autoQuality = !opts.quality;
+    this.profile = loadProfile();
     const labelRoot = document.createElement('div');
     labelRoot.className = 'labels';
     uiRoot.appendChild(labelRoot);
     this.view = new GameView(canvas, labelRoot, opts.quality ?? 'high');
     this.input = new Input(canvas);
     this.hud = new Hud(uiRoot, teamHex, () => this.skipRound());
-    this.menu = new MenuScreen(uiRoot, () => this.startMatch());
+    this.menu = new MenuScreen(uiRoot, {
+      play: () => this.startMatch(),
+      schools: () => this.schools.open(this.profile),
+      wardrobe: () => this.openWardrobe(),
+      relic: () => void this.claimRelic(),
+    });
+    this.schools = new SchoolsScreen(
+      uiRoot,
+      (id) => {
+        if (!isSchoolUnlocked(this.profile, id)) return;
+        this.profile.school = id;
+        this.persist();
+        this.schools.open(this.profile);
+      },
+      () => this.schools.close(),
+    );
+    this.wardrobe = new WardrobeScreen(
+      uiRoot,
+      (id) => {
+        if (buyOrEquipSkin(this.profile, id)) {
+          this.persist();
+          this.openWardrobe();
+        }
+      },
+      () => this.wardrobe.close(),
+    );
+    this.relics = new RelicScreen(
+      uiRoot,
+      (id) => {
+        this.profile.pendingRelic = id;
+        this.persist();
+        this.relics.close();
+      },
+      () => this.relics.close(),
+    );
     this.shop = new ShopScreen(uiRoot, teamHex, (item) => this.buy(item), () => this.closeShop());
     this.results = new ResultsScreen(uiRoot, teamHex, () => this.startMatch(), () => this.toMenu());
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Escape') {
+        this.schools.close();
+        this.wardrobe.close();
+        this.relics.close();
+      }
+    });
     this.pause = new PauseScreen(uiRoot, () => this.setPaused(false), () => this.toMenu());
 
     window.addEventListener('resize', () => this.resize());
@@ -129,6 +184,7 @@ export class Game {
     this.hud.setVisible(false);
     this.view.showLabels = false;
     this.view.rig.orbit = false;
+    this.menu.render(this.profile, platform.adsAvailable);
     this.menu.show(true);
     this.newAttractWorld();
     this.syncGameplayEvent();
@@ -144,8 +200,20 @@ export class Game {
     this.shop.close();
     this.menu.show(false);
     this.seed = (this.seed * 1664525 + 1013904223) >>> 0;
-    this.match = new Match({ seed: this.seed, count: COMPETITORS, humanId: 0 });
+    const relic = this.profile.pendingRelic;
+    this.profile.pendingRelic = null;
+    this.persist();
+    this.match = new Match({
+      seed: this.seed,
+      count: COMPETITORS,
+      humanId: 0,
+      humanSchool: this.profile.school,
+      humanSkin: this.profile.skin,
+      relic,
+      botSkill: botSkillRange(this.profile.trophies),
+    });
     this.startRound();
+    if (relic) this.hud.showBanner(RELICS[relic].name.toUpperCase(), RELICS[relic].text, 2.4, 'win');
   }
 
   private startRound(): void {
@@ -200,8 +268,12 @@ export class Game {
     this.view.rig.orbit = true;
     if (m.isOver) {
       this.state = 'results';
-      this.results.open(m);
-      if (m.champion.isHuman) platform.happytime();
+      const me = m.roster[m.humanId]!;
+      const place = m.standings().indexOf(me) + 1;
+      const award = awardMatch(this.profile, place, me.kills, m.roster.length);
+      this.persist();
+      this.results.open(m, award, this.profile);
+      if (m.champion.isHuman || award.rankUp) platform.happytime();
     } else {
       this.state = 'shop';
       void this.maybeMidgameAd().then(() => {
@@ -216,7 +288,30 @@ export class Game {
    * Phase 4 wires this to platform.requestAd('midgame'); until then it resolves immediately.
    */
   private async maybeMidgameAd(): Promise<void> {
-    return;
+    const m = this.match;
+    if (!m || (m.round !== 2 && m.round !== 4)) return;
+    await platform.requestAd('midgame');
+  }
+
+  /** Rewarded ad → pick one of three starting relics for the next match. */
+  private async claimRelic(): Promise<void> {
+    if (this.claimingRelic || this.profile.pendingRelic || this.state !== 'menu') return;
+    this.claimingRelic = true;
+    try {
+      const ok = await platform.requestAd('rewarded');
+      if (ok && this.state === 'menu') this.relics.open(rollRelicOffer(new Rng((Date.now() ^ this.seed) >>> 0)));
+    } finally {
+      this.claimingRelic = false;
+    }
+  }
+
+  private openWardrobe(): void {
+    this.wardrobe.open(this.profile, this.portraits.render(SKIN_IDS, 0));
+  }
+
+  private persist(): void {
+    saveProfile(this.profile);
+    if (this.state === 'menu') this.menu.render(this.profile, platform.adsAvailable);
   }
 
   private buy(item: ShopItem): boolean {

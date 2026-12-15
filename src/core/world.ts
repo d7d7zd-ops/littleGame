@@ -6,6 +6,7 @@ import { v2 } from './math/vec2';
 import { integrateWarlock, resolveWarlockCollisions } from './physics';
 import { Rng } from './rng';
 import { SPELL_REGISTRY } from './spells';
+import { neutralPassive, type Passive, type SchoolId, type SkinId } from './meta';
 import { emptyLevels, scaledSpell, type SpellLevels, type SpellStats } from './upgrades';
 import {
   emptyInput,
@@ -32,6 +33,8 @@ export interface WorldOptions {
   humanLoadout?: SpellId[];
   /** Match roster: per-slot identity, loadout and upgrades (overrides names/loadouts). */
   roster?: RosterEntry[];
+  /** Bot skill range [lo, hi] (scales with player rank). */
+  botSkill?: [number, number];
 }
 
 export interface RosterEntry {
@@ -40,6 +43,10 @@ export interface RosterEntry {
   personality: PersonalityId;
   loadout: SpellId[];
   levels: SpellLevels;
+  school?: SchoolId;
+  skin?: SkinId;
+  passive?: Passive;
+  startWard?: number;
 }
 
 export interface SpawnProjectileArgs {
@@ -107,6 +114,10 @@ export class World {
         personality,
         loadout: entry ? [...entry.loadout] : isPlayer ? (opts.humanLoadout ?? [...SPELL_IDS]) : loadoutFor(personality, this.rng),
         levels: entry ? structuredClone(entry.levels) : emptyLevels(),
+        school: entry?.school ?? 'pyro',
+        skin: entry?.skin ?? 'apprentice',
+        passive: entry?.passive ? { ...entry.passive } : neutralPassive(),
+        startWard: entry?.startWard ?? 0,
         pos: v2(Math.cos(a) * r, Math.sin(a) * r),
         prevPos: v2(Math.cos(a) * r, Math.sin(a) * r),
         walkVel: v2(),
@@ -138,7 +149,7 @@ export class World {
         placement: 0,
       };
       this.warlocks.push(w);
-      if (!isPlayer) this.brains.set(i, new BotBrain(w.personality, this.rng));
+      if (!isPlayer) this.brains.set(i, new BotBrain(w.personality, this.rng, opts.botSkill));
     }
   }
 
@@ -207,6 +218,7 @@ export class World {
     const src = sourceId >= 0 ? this.warlocks[sourceId] : undefined;
     let kbMul = 1;
     if (src && src.buffs.power > 0 && cause !== 'slam') kbMul *= RUNES.power.knockbackMul;
+    kbMul *= target.passive.kbTakenMul;
     if (target.buffs.ward > 0) {
       kbMul *= RUNES.ward.knockbackMul;
       damage *= RUNES.ward.damageMul;
@@ -270,6 +282,7 @@ export class World {
 
     if (this.phase === 'countdown' && this.time >= this.fightStart) {
       this.phase = 'fight';
+      for (const w of this.warlocks) if (w.startWard > 0) w.buffs.ward = Math.max(w.buffs.ward, w.startWard);
       this.emit({ type: 'roundStart', t: this.time });
     }
     const fighting = this.phase === 'fight';
@@ -309,7 +322,7 @@ export class World {
     for (const w of this.warlocks) {
       if (!w.alive) continue;
       const wasCharging = w.chargeTime > 0;
-      const speedMul = w.buffs.haste > 0 ? RUNES.haste.speedMul : 1;
+      const speedMul = (w.buffs.haste > 0 ? RUNES.haste.speedMul : 1) * w.passive.speedMul;
       integrateWarlock(w, resolved.get(w.id)!, dt, w.inLava, speedMul, w.chargeTime > 0 ? this.spellStats(w, 'charge').speed : 0);
       if (wasCharging && w.chargeTime === 0) this.emit({ type: 'chargeEnd', t: this.time, id: w.id });
     }
@@ -352,7 +365,7 @@ export class World {
           this.emit({ type: 'lavaEnter', t: this.time, id: w.id, x: w.pos.x, y: w.pos.y });
         }
         w.lavaTime += dt;
-        const dmg = WARLOCK.lavaDps * (1 + w.lavaTime * WARLOCK.lavaRampPerSec) * dt;
+        const dmg = WARLOCK.lavaDps * (1 + w.lavaTime * WARLOCK.lavaRampPerSec) * dt * w.passive.lavaMul;
         w.hp -= dmg;
         if (w.hp <= 0) this.kill(w, 'lava');
       } else if (w.inLava) {
@@ -461,13 +474,13 @@ export class World {
     w.runesTaken++;
     switch (r.kind) {
       case 'haste':
-        w.buffs.haste = RUNES.haste.duration;
+        w.buffs.haste = RUNES.haste.duration * w.passive.buffMul;
         break;
       case 'power':
-        w.buffs.power = RUNES.power.duration;
+        w.buffs.power = RUNES.power.duration * w.passive.buffMul;
         break;
       case 'ward':
-        w.buffs.ward = RUNES.ward.duration;
+        w.buffs.ward = RUNES.ward.duration * w.passive.buffMul;
         break;
       case 'heal':
         w.hp = Math.min(WARLOCK.maxHp, w.hp + RUNES.heal.hp);

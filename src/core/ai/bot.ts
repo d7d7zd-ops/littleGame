@@ -71,9 +71,9 @@ export class BotBrain {
   private readonly out: PlayerInput = { moveX: 0, moveY: 0, aimX: 0, aimY: 0, cast: null };
   private readonly skill: number;
 
-  constructor(personality: PersonalityId, private readonly rng: Rng) {
+  constructor(personality: PersonalityId, private readonly rng: Rng, skill: [number, number] = [0.75, 1.1]) {
     this.p = PERSONALITY_TABLE[personality];
-    this.skill = rng.range(0.75, 1.1);
+    this.skill = rng.range(skill[0], skill[1]);
     this.strafe = rng.next() < 0.5 ? -1 : 1;
     this.thinkTimer = rng.range(0, this.p.reaction);
   }

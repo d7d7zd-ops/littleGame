@@ -1,7 +1,9 @@
 import { MATCH, SHOP } from './config';
+import { neutralPassive, SCHOOL_IDS, SCHOOLS, type SchoolId, type SkinId } from './meta';
+import { RELICS, type RelicId } from './relics';
 import { Rng } from './rng';
 import type { PersonalityId, SpellId } from './types';
-import { emptyLevels, priceOf, STARTER_SPELLS, type ShopItem, type SpellLevels } from './upgrades';
+import { emptyLevels, priceOf, STARTER_SPELLS, UNLOCKABLE_SPELLS, type ShopItem, type SpellLevels } from './upgrades';
 import { World, type RosterEntry } from './world';
 
 export interface Competitor extends RosterEntry {
@@ -28,6 +30,13 @@ export interface MatchOptions {
   /** Human id or -1 for an all-bot match. */
   humanId: number;
   rounds?: number;
+  /** Human's chosen school and skin (bots get random schools). */
+  humanSchool?: SchoolId;
+  humanSkin?: SkinId;
+  /** Starting relic for the human (rewarded ad). */
+  relic?: RelicId | null;
+  /** Bot skill range for this match (rank-scaled). */
+  botSkill?: [number, number];
 }
 
 const NAMES = [
@@ -70,12 +79,16 @@ export class Match {
   round = 0;
   private readonly rng: Rng;
   private readonly seed: number;
+  private readonly botSkill?: [number, number];
+  readonly relic: RelicId | null;
 
   constructor(opts: MatchOptions) {
     this.seed = opts.seed >>> 0;
     this.rng = new Rng(this.seed ^ 0x5bd1e995);
     this.rounds = opts.rounds ?? MATCH.rounds;
     this.humanId = opts.humanId;
+    this.botSkill = opts.botSkill;
+    this.relic = opts.relic ?? null;
     const names = NAMES.slice();
     for (let i = names.length - 1; i > 0; i--) {
       const j = this.rng.int(0, i + 1);
@@ -103,7 +116,45 @@ export class Match {
         lastPlacement: 0,
         lastPoints: 0,
         lastGold: 0,
+        school: isHuman ? (opts.humanSchool ?? 'pyro') : this.rng.pick(SCHOOL_IDS),
+        skin: isHuman ? (opts.humanSkin ?? 'apprentice') : 'apprentice',
+        passive: neutralPassive(),
+        startWard: 0,
       });
+    }
+    for (const c of this.roster) this.applySchool(c);
+    if (this.relic && opts.humanId >= 0) this.applyRelic(this.roster[opts.humanId]!, this.relic);
+  }
+
+  private applySchool(c: Competitor): void {
+    const s = SCHOOLS[c.school ?? 'pyro'];
+    if (s.spell && !c.loadout.includes(s.spell)) c.loadout.push(s.spell);
+    c.levels[s.upgrade.spell][s.upgrade.track]++;
+    c.passive = { ...neutralPassive(), ...s.passive };
+  }
+
+  private applyRelic(c: Competitor, relic: RelicId): void {
+    if (!RELICS[relic]) return;
+    switch (relic) {
+      case 'coin':
+        c.gold += 80;
+        break;
+      case 'tome': {
+        const options = UNLOCKABLE_SPELLS.filter((s) => !c.loadout.includes(s));
+        if (options.length && c.loadout.length < SHOP.maxSpells) c.loadout.push(this.rng.pick(options));
+        else c.gold += 60;
+        break;
+      }
+      case 'heart':
+        c.levels.fireball.power = Math.min(SHOP.maxLevel, c.levels.fireball.power + 1);
+        c.levels.fireball.cd = Math.min(SHOP.maxLevel, c.levels.fireball.cd + 1);
+        break;
+      case 'aegis':
+        c.startWard = 6;
+        break;
+      case 'boots':
+        c.passive!.speedMul *= 1.08;
+        break;
     }
   }
 
@@ -122,6 +173,7 @@ export class Match {
       count: this.roster.length,
       humanId: this.humanId,
       roster: this.roster,
+      botSkill: this.botSkill,
     });
   }
 

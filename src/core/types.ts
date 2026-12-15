@@ -1,4 +1,5 @@
 import type { Vec2 } from './math/vec2';
+import type { Passive, SchoolId, SkinId } from './meta';
 import type { SpellLevels } from './upgrades';
 
 export type SpellId = 'fireball' | 'blink' | 'hook' | 'charge' | 'wall' | 'homing';
@@ -44,6 +45,12 @@ export interface Warlock {
   loadout: SpellId[];
   /** Shop upgrade levels per spell. */
   levels: SpellLevels;
+  school: SchoolId;
+  /** Cosmetic only (render). */
+  skin: SkinId;
+  passive: Passive;
+  /** Seconds of Ward applied when the fight starts (Aegis relic). */
+  startWard: number;
 
   pos: Vec2;
   prevPos: Vec2;

@@ -31,13 +31,55 @@ async function run(width, height, tag) {
     if (m.type() === 'error' && !m.text().includes('Failed to load resource')) errors.push(m.text());
   });
   await page.route(/crazygames/, (r) => r.abort());
-  await page.goto(base + '?seed=21&manual=1&q=high');
+  const url = base + '?seed=21&manual=1&q=high&fakeads=1';
+  await page.goto(url);
+  await page.evaluate(() => localStorage.clear());
+  await page.goto(url);
   await page.waitForFunction(() => !!window.__wb);
-  const st = () => page.evaluate(() => ({ state: window.__wb.game.state, round: window.__wb.game.match?.round, gold: window.__wb.game.match?.roster[0].gold, loadout: window.__wb.game.match?.roster[0].loadout }));
   const shot = (n) => page.screenshot({ path: join(outDir, `${tag}-${n}.png`) });
+  const prof = () => page.evaluate(() => ({ ...window.__wb.game.profile }));
+  await page.evaluate(() => window.__wb.advance(3));
+  await page.waitForTimeout(300);
+  await shot('menu');
+
+  // Schools: Bronze player sees locked schools.
+  await page.click('.menu-row .menu-sub:nth-child(1)');
+  await page.waitForTimeout(300);
+  const lockedSchools = await page.$$eval('.schools .school-card.locked', (x) => x.length);
+  assert(lockedSchools === 3, `${tag}: 3 schools locked at Bronze`);
+  await shot('schools');
+  await page.click('.schools .btn-close');
+
+  // Wardrobe: grant essence, buy Ember Lord.
+  await page.evaluate(() => {
+    window.__wb.game.profile.essence = 500;
+  });
+  await page.click('.menu-row .menu-sub:nth-child(2)');
+  await page.waitForTimeout(300);
+  const imgs = await page.$$eval('.wardrobe .skin-img', (x) => x.filter((i) => i.src.startsWith('data:image/png') && i.naturalWidth > 0).length);
+  assert(imgs === 6, `${tag}: wardrobe shows 6 rendered portraits`);
+  await page.click('.wardrobe .skin-card:nth-child(2) .btn-buy');
+  let p = await prof();
+  assert(p.skin === 'ember' && p.essence === 350, `${tag}: bought & equipped Ember Lord (essence ${p.essence})`);
+  await page.waitForTimeout(250);
+  await shot('wardrobe');
+  await page.click('.wardrobe .btn-close');
+
+  // Rewarded ad → relic.
+  await page.click('.relic-btn');
+  await page.waitForSelector('.relics:not(.hidden)', { timeout: 5000 });
+  await page.waitForTimeout(300);
+  await shot('relics');
+  await page.click('.relics .relic-card:first-child');
+  p = await prof();
+  assert(!!p.pendingRelic, `${tag}: relic claimed (${p.pendingRelic})`);
+  await page.waitForTimeout(250);
+  await shot('menu-relic');
+  const st = () => page.evaluate(() => ({ state: window.__wb.game.state, round: window.__wb.game.match?.round, gold: window.__wb.game.match?.roster[0].gold, loadout: window.__wb.game.match?.roster[0].loadout }));
 
   await page.click('.menu-play');
   assert((await st()).state === 'round', `${tag}: PLAY starts round 1`);
+  assert((await prof()).pendingRelic === null, `${tag}: relic consumed by the match`);
   await page.evaluate(() => window.__wb.advance(4));
   await shot('round1');
   await page.evaluate(() => window.__wb.skip());
@@ -81,15 +123,30 @@ async function run(width, height, tag) {
     s = await st();
     if (r < 5) {
       assert(s.state === 'shop' && s.round === r, `${tag}: round ${r} → shop`);
+      if (r === 2 || r === 4) {
+        const ad = await page.$('.fake-ad');
+        assert(!!ad, `${tag}: midgame ad plays after round ${r}`);
+        await page.waitForTimeout(1500);
+      }
+      await page.waitForSelector('.shop:not(.hidden)', { timeout: 5000 });
       await page.keyboard.press('Enter');
     }
   }
   assert(s.state === 'results', `${tag}: after 5 rounds → results`);
   await page.waitForTimeout(400);
   await shot('results');
+  const rewards = await page.$$eval('.results .reward', (x) => x.length);
+  assert(rewards >= 2, `${tag}: results show trophies + essence`);
+  p = await prof();
+  assert(p.matches === 1, `${tag}: profile counts the match (trophies ${p.trophies}, essence ${p.essence})`);
   await page.click('.results .btn-primary');
   s = await st();
   assert(s.state === 'round' && s.round === 0, `${tag}: PLAY AGAIN starts a fresh match`);
+  // Persistence across reload.
+  await page.goto(url);
+  await page.waitForFunction(() => !!window.__wb);
+  p = await prof();
+  assert(p.matches === 1 && p.skin === 'ember', `${tag}: profile persists across reload`);
   await page.close();
 }
 

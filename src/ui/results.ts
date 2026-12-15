@@ -1,4 +1,6 @@
 import type { Match } from '../core/match';
+import type { Profile, MatchAward } from '../core/profile';
+import { rankBadge } from './meta';
 import { button, el } from './dom';
 
 /** End-of-match screen: champion, podium, your stats, play again. */
@@ -19,7 +21,7 @@ export class ResultsScreen {
     this.root.classList.add('hidden');
   }
 
-  open(m: Match): void {
+  open(m: Match, award?: MatchAward, profile?: Profile): void {
     const st = m.standings();
     const me = m.roster[m.humanId]!;
     const place = st.indexOf(me) + 1;
@@ -60,10 +62,22 @@ export class ResultsScreen {
     tile('Runes', me.runes);
     tile('Gold earned', me.goldEarned);
 
+    let rewards: HTMLElement | null = null;
+    if (award && profile) {
+      rewards = el('div', 'rewards');
+      const tro = el('div', 'reward ' + (award.trophies >= 0 ? 'up' : 'down'), `${award.trophies >= 0 ? '+' : ''}${award.trophies} 🏆`);
+      const ess = el('div', 'reward ess', `+${award.essence} ◆`);
+      rewards.append(tro, ess, rankBadge(profile.trophies, true));
+      if (award.rankUp) rewards.append(el('div', 'reward rankup', `RANK UP: ${award.rankUp.name.toUpperCase()}!`));
+      for (const s of award.newSchools) rewards.append(el('div', 'reward unlock', `New school unlocked: ${s.name}`));
+    }
+
     const buttons = el('div', 'results-buttons');
     buttons.append(button('btn btn-primary', 'PLAY AGAIN', () => this.onAgain()), button('btn btn-secondary', 'MAIN MENU', () => this.onMenu()));
 
-    panel.append(title, sub, podium, tiles, buttons);
+    panel.append(title, sub, podium, tiles);
+    if (rewards) panel.append(rewards);
+    panel.append(buttons);
     this.root.appendChild(panel);
     this.root.classList.remove('hidden');
   }
