@@ -97,6 +97,22 @@ async function run(width, height, tag) {
   await page.evaluate(() => window.__wb.advance(4));
   const au = await page.evaluate(() => ({ state: window.__wb.audio.state, played: window.__wb.audio.played }));
   assert(au.state === 'running' && au.played > 3, `${tag}: audio running after gesture (${au.played} sfx played)`);
+  const coach = await page.$eval('.coach', (e) => !e.classList.contains('hidden') && e.textContent);
+  assert(!!coach && coach.includes('move'), `${tag}: first-match coach shows "${coach && coach.slice(0, 20)}…"`);
+  // Walk a bit so the move tip completes and the fireball tip follows.
+  // Walk toward the island centre (never into the lava) so the move tip completes.
+  const dir = await page.evaluate(() => {
+    const me = window.__wb.game.world.warlocks[0];
+    return Math.abs(me.pos.x) > Math.abs(me.pos.y) ? (me.pos.x > 0 ? 'KeyA' : 'KeyD') : me.pos.y > 0 ? 'KeyW' : 'KeyS';
+  });
+  await page.keyboard.down(dir);
+  await page.evaluate(() => window.__wb.advance(1.6));
+  await page.keyboard.up(dir);
+  await page.evaluate(() => window.__wb.advance(0.3));
+  const coach2 = await page.$eval('.coach', (e) => e.textContent);
+  assert(coach2.includes('Fireball'), `${tag}: coach advances to the fireball tip ("${coach2.slice(0, 30)}")`);
+  await page.waitForTimeout(400);
+  await shot('coach');
   await page.evaluate(() => window.__wb.advance(4));
   await shot('round1');
   await page.evaluate(() => window.__wb.skip());
@@ -104,6 +120,7 @@ async function run(width, height, tag) {
   assert(s.state === 'shop' && s.round === 1, `${tag}: round 1 scored → shop (gold ${s.gold})`);
   await page.waitForTimeout(350);
   await shot('shop');
+  assert(!!(await page.$('.shop .shop-tip')), `${tag}: first shop shows a tip`);
   // Buy through the real UI buttons: first enabled UNLOCK, then first enabled upgrade.
   const unlocked = await page.evaluate(() => {
     const b = [...document.querySelectorAll('.shop .btn-buy.unlock')].find((x) => !x.disabled);
@@ -158,9 +175,12 @@ async function run(width, height, tag) {
   assert(rewards >= 2, `${tag}: results show trophies + essence`);
   p = await prof();
   assert(p.matches === 1, `${tag}: profile counts the match (trophies ${p.trophies}, essence ${p.essence})`);
+  assert(p.tutorialDone === true, `${tag}: tutorial marked done after the first match`);
   await page.click('.results .btn-primary');
   s = await st();
   assert(s.state === 'round' && s.round === 0, `${tag}: PLAY AGAIN starts a fresh match`);
+  await page.evaluate(() => window.__wb.advance(4));
+  assert(await page.$eval('.coach', (e) => e.classList.contains('hidden')), `${tag}: no coach on the second match`);
   // Persistence across reload.
   await page.goto(url);
   await page.waitForFunction(() => !!window.__wb);

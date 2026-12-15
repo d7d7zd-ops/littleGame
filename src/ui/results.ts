@@ -31,7 +31,7 @@ export class ResultsScreen {
     const won = place === 1;
     const title = el('div', 'results-title' + (won ? ' win' : ''), won ? 'CHAMPION!' : `#${place} PLACE`);
     const champ = st[0]!;
-    const sub = el('div', 'results-sub', won ? 'You are the Archwarlock of the Molten Ring.' : `${champ.name} is crowned Archwarlock.`);
+    const sub = el('div', 'results-sub', won ? 'You are the Archmagus of the Molten Ring.' : `${champ.name} is crowned Archmagus.`);
 
     // Podium: 2nd, 1st, 3rd.
     const podium = el('div', 'podium');

@@ -380,3 +380,27 @@ html, body {
 .seg { display: flex; gap: 4px; flex: 1; }
 .seg-btn { flex: 1; font: inherit; font-size: 11px; font-weight: 900; letter-spacing: 1px; padding: 7px 4px; border-radius: 8px; cursor: pointer; color: #ffe8d0; background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 200, 150, .25); }
 .seg-btn.on { color: #2a0a00; background: linear-gradient(180deg, #ffe08a, #ffaa3a); }
+
+/* ---------------- Tutorial coach ---------------- */
+.coach {
+  position: absolute; left: 50%; top: 62%; transform: translate(-50%, 0); display: flex; align-items: center; gap: 12px;
+  background: rgba(14, 6, 4, .82); border: 1px solid rgba(255, 190, 90, .55); border-radius: 14px; padding: 10px 14px 10px 18px;
+  box-shadow: 0 0 24px rgba(255, 120, 20, .35), 0 10px 24px rgba(0, 0, 0, .6); pointer-events: auto; white-space: nowrap;
+}
+.coach.hidden { display: none; }
+.coach.pop { animation: coach-in .35s cubic-bezier(.2, 1.5, .4, 1); }
+@keyframes coach-in { 0% { opacity: 0; transform: translate(-50%, 14px) scale(.92); } 100% { opacity: 1; transform: translate(-50%, 0) scale(1); } }
+.coach-text { font-size: 18px; font-weight: 700; text-shadow: 0 1px 3px #000; }
+.coach-text b { color: var(--gold); }
+kbd {
+  display: inline-block; font: inherit; font-size: 13px; font-weight: 900; color: #2a0a00; padding: 2px 8px; margin: 0 2px; border-radius: 6px;
+  background: linear-gradient(180deg, #fff2c8, #ffc864); box-shadow: 0 3px 0 #8a4a10;
+}
+.coach-skip { font: inherit; font-size: 11px; font-weight: 800; letter-spacing: 1px; color: #ffe8d0; opacity: .7; cursor: pointer; background: none; border: 1px solid rgba(255, 255, 255, .2); border-radius: 6px; padding: 4px 8px; }
+.coach-skip:hover { opacity: 1; }
+.shop-tip { font-size: 14px; padding: 8px 12px; border-radius: 10px; background: rgba(255, 190, 90, .12); border: 1px solid rgba(255, 190, 90, .4); }
+.shop-tip b { color: var(--gold); }
+@media (max-height: 560px), (max-width: 900px) {
+  .coach { top: 56%; padding: 6px 10px; }
+  .coach-text { font-size: 14px; }
+}

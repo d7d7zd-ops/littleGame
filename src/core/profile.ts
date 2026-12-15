@@ -15,6 +15,8 @@ export interface Profile {
   championships: number;
   /** Relic claimed via rewarded ad, consumed by the next match. */
   pendingRelic: RelicId | null;
+  /** First-match coaching finished or skipped. */
+  tutorialDone: boolean;
 }
 
 export const defaultProfile = (): Profile => ({
@@ -28,6 +30,7 @@ export const defaultProfile = (): Profile => ({
   matches: 0,
   championships: 0,
   pendingRelic: null,
+  tutorialDone: false,
 });
 
 const num = (x: unknown, d: number): number => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? Math.floor(x) : d);
@@ -53,6 +56,8 @@ export function parseProfile(raw: string | null | undefined): Profile {
   }
   if (typeof o.skin === 'string' && p.ownedSkins.includes(o.skin as SkinId)) p.skin = o.skin as SkinId;
   if (typeof o.school === 'string' && o.school in SCHOOLS && isSchoolUnlocked(p, o.school as SchoolId)) p.school = o.school as SchoolId;
+  // Returning players (any match played) never see the tutorial again.
+  p.tutorialDone = o.tutorialDone === true || p.matches > 0;
   if (typeof o.pendingRelic === 'string' && o.pendingRelic in RELICS) p.pendingRelic = o.pendingRelic as RelicId;
   return p;
 }

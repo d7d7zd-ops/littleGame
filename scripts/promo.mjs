@@ -26,8 +26,8 @@ const SIZES = [
 const LOGO = `
   <div id="promo-logo" style="position:fixed;left:0;right:0;top:6%;display:flex;flex-direction:column;align-items:center;
     font-family:'Trebuchet MS',system-ui,sans-serif;font-weight:900;line-height:.9;pointer-events:none;z-index:99">
-    <span style="font-size:calc(min(9vw,11vh));letter-spacing:.12em;color:#fff4e0;text-shadow:0 0 30px #ff6a00,0 .06em 0 #5a1800,0 .14em .3em #000">WARLOCK</span>
-    <span style="font-size:calc(min(12vw,15vh));letter-spacing:.14em;color:#ffd36a;text-shadow:0 0 36px #ff4a00,0 .06em 0 #6a1a00,0 .14em .3em #000">BRAWL</span>
+    <span style="font-size:calc(min(9vw,11vh));letter-spacing:.12em;color:#fff4e0;text-shadow:0 0 30px #ff6a00,0 .06em 0 #5a1800,0 .14em .3em #000">MOLTEN</span>
+    <span style="font-size:calc(min(12vw,15vh));letter-spacing:.14em;color:#ffd36a;text-shadow:0 0 36px #ff4a00,0 .06em 0 #6a1a00,0 .14em .3em #000">MAGI</span>
   </div>`;
 
 for (const seed of [3, 8]) {

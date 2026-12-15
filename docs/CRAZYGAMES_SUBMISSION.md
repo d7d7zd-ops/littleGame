@@ -1,4 +1,4 @@
-# Warlock Brawl — CrazyGames 上架提交清单
+# Molten Magi — CrazyGames 上架提交清单
 
 本文档汇总上架所需的一切：打包步骤、合规自检结果（每项写明验证方式）、商店文案、封面图，以及只能在平台上完成的人工检查项。
 
@@ -12,7 +12,7 @@ npm install
 npm run package
 ```
 
-产物为仓库根目录的 `warlock-brawl.zip`：`index.html` 位于 zip 根目录，另含 `assets/` 下的 1 个 JS 和 1 个 CSS 文件。上传方式为 CrazyGames 开发者后台的 **HTML5** 类型。
+产物为仓库根目录的 `molten-magi.zip`：`index.html` 位于 zip 根目录，另含 `assets/` 下的 1 个 JS 和 1 个 CSS 文件。上传方式为 CrazyGames 开发者后台的 **HTML5** 类型。
 
 | 指标 | 数值 | 要求 |
 |---|---|---|
@@ -61,21 +61,21 @@ npm run package
 
 ## 3. 商店文案
 
-- **Title:** Warlock Brawl
+- **Title:** Molten Magi
 - **Category:** Action → Arena（备选 Battle / .io-like）
 - **Tags:** Arena, Magic, Wizard, Physics, Knockback, Roguelite, Battle Royale, 3D, Singleplayer
-- **Short description:** Blast rival warlocks into the lava! Unlock spells, upgrade your build and be the last warlock floating.
+- **Short description:** Blast rival mages into the lava! Unlock spells, upgrade your build and be the last one floating.
 - **Description:**
 
-  > Ten warlocks. One crumbling island. A sea of lava.
+  > Ten mages. One crumbling island. A sea of lava.
   >
-  > Warlock Brawl is a physics knockback arena: every spell you land sends rivals flying, and the more damage they take, the farther they fly. Rings of the island collapse into the lava as the round goes on. Be the last one standing!
+  > Molten Magi is a physics knockback arena: every spell you land sends rivals flying, and the more damage they take, the farther they fly. Rings of the island collapse into the lava as the round goes on. Be the last one standing!
   >
   > • 6 spells: Fireball, Grip Hook, Blink, Seeker, Shield Rush, Mirror Wall
   > • 5-round matches with a shop between rounds: unlock spells and upgrade cooldown, power and range
   > • Grab runes for haste, power, wards and healing
   > • Slow-motion knockouts when you send several rivals flying at once
-  > • Climb from Bronze to Archmage, unlock spell schools and collect warlock skins
+  > • Climb from Bronze to Archmage, unlock spell schools and collect mage skins
 
 - **Controls:**
   - WASD / Arrow keys: Move

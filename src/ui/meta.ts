@@ -1,6 +1,7 @@
 import { RANKS, rankIndex, rankOf, rankProgress, SCHOOL_IDS, SCHOOLS, SKIN_IDS, SKINS, type SchoolId, type SkinId } from '../core/meta';
 import { isSchoolUnlocked, skinBlockReason, type Profile } from '../core/profile';
 import { RELICS, type RelicId } from '../core/relics';
+import { BRAND } from '../brand';
 import { button, el } from './dom';
 import { SPELL_NAMES } from './hud';
 
@@ -45,8 +46,8 @@ export class MenuScreen {
     this.root = el('div', 'menu');
     this.top = el('div', 'menu-topbar');
     const title = el('div', 'menu-title');
-    title.innerHTML = '<span>WARLOCK</span><span>BRAWL</span>';
-    const tag = el('div', 'menu-tag', 'Blast rivals into the lava. Be the last warlock floating.');
+    title.append(el('span', undefined, BRAND.logoTop), el('span', undefined, BRAND.logoBottom));
+    const tag = el('div', 'menu-tag', BRAND.tagline);
     const play = button('menu-play', 'PLAY', () => actions.play());
     this.row = el('div', 'menu-row');
     const controls = el('div', 'menu-controls');

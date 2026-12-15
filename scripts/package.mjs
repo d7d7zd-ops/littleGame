@@ -1,11 +1,11 @@
-// Zips dist/ into warlock-brawl.zip (index.html at the zip root) for upload to CrazyGames.
+// Zips dist/ into molten-magi.zip (index.html at the zip root) for upload to CrazyGames.
 // Dependency-free: deflate via zlib + a minimal ZIP writer.
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { deflateRawSync } from 'node:zlib';
 
 const root = process.argv[2] ?? 'dist';
-const out = process.argv[3] ?? 'warlock-brawl.zip';
+const out = process.argv[3] ?? 'molten-magi.zip';
 
 const CRC_TABLE = new Uint32Array(256).map((_, n) => {
   let c = n;

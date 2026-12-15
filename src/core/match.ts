@@ -37,6 +37,8 @@ export interface MatchOptions {
   relic?: RelicId | null;
   /** Bot skill range for this match (rank-scaled). */
   botSkill?: [number, number];
+  /** First-round new-player grace in fight seconds (tutorial). */
+  humanGrace?: number;
 }
 
 const NAMES = [
@@ -80,6 +82,7 @@ export class Match {
   private readonly rng: Rng;
   private readonly seed: number;
   private readonly botSkill?: [number, number];
+  private readonly humanGrace: number;
   readonly relic: RelicId | null;
 
   constructor(opts: MatchOptions) {
@@ -88,6 +91,7 @@ export class Match {
     this.rounds = opts.rounds ?? MATCH.rounds;
     this.humanId = opts.humanId;
     this.botSkill = opts.botSkill;
+    this.humanGrace = opts.humanGrace ?? 0;
     this.relic = opts.relic ?? null;
     const names = NAMES.slice();
     for (let i = names.length - 1; i > 0; i--) {
@@ -174,6 +178,7 @@ export class Match {
       humanId: this.humanId,
       roster: this.roster,
       botSkill: this.botSkill,
+      humanGrace: this.round === 0 ? this.humanGrace : 0,
     });
   }
 

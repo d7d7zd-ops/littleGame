@@ -298,8 +298,10 @@ export class BotBrain {
   private pickTarget(world: World, me: Warlock): number {
     let best = -1;
     let bestScore = -Infinity;
+    const grace = world.fightTime < world.humanGrace;
     for (const w of world.warlocks) {
       if (!w.alive || w.id === me.id) continue;
+      if (grace && w.isPlayer) continue;
       const d = Math.hypot(w.pos.x - me.pos.x, w.pos.y - me.pos.y);
       const edge = Math.hypot(w.pos.x, w.pos.y) / Math.max(1, world.arena.groundRadius);
       let s = -d * (1.1 - this.p.aggression * 0.4) + edge * 6 + (w.damageTaken / 25) * 1.5;

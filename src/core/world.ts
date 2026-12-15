@@ -35,6 +35,8 @@ export interface WorldOptions {
   roster?: RosterEntry[];
   /** Bot skill range [lo, hi] (scales with player rank). */
   botSkill?: [number, number];
+  /** Fight seconds during which bots won't pick the human as a target (new-player grace). */
+  humanGrace?: number;
 }
 
 export interface RosterEntry {
@@ -84,6 +86,8 @@ export class World {
   tick = 0;
   phase: RoundPhase = 'countdown';
   fightStart = ROUND.countdown;
+  /** Fight seconds of new-player grace (bots ignore the human as a target). */
+  readonly humanGrace: number;
   winnerId = -1;
 
   private events: GameEvent[] = [];
@@ -94,6 +98,7 @@ export class World {
   constructor(opts: WorldOptions) {
     this.rng = new Rng(opts.seed);
     this.humanId = opts.humanId;
+    this.humanGrace = opts.humanGrace ?? 0;
     const names = opts.names ?? shuffle(BOT_NAMES.slice(), this.rng);
     const n = opts.count;
     const angleOff = this.rng.range(0, Math.PI * 2);

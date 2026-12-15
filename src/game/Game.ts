@@ -19,6 +19,7 @@ import { loadProfile, saveProfile } from './profileStore';
 import { audio, type SfxName } from '../audio/Audio';
 import type { GameEvent } from '../core/events';
 import { SettingsScreen } from '../ui/settings';
+import { TutorialCoach } from '../ui/tutorial';
 import { loadSettings, saveSettings, type Settings } from './settings';
 import { PauseScreen } from '../ui/pause';
 import { ResultsScreen } from '../ui/results';
@@ -66,6 +67,7 @@ export class Game {
   settings: Settings;
   private readonly settingsScreen: SettingsScreen;
   private lastCountdown = -1;
+  private readonly coach: TutorialCoach;
   private claimingRelic = false;
   world!: World;
   match: Match | null = null;
@@ -111,6 +113,7 @@ export class Game {
       relic: () => void this.claimRelic(),
       settings: () => this.settingsScreen.open(this.settings),
     });
+    this.coach = new TutorialCoach(uiRoot, () => this.finishTutorial());
     this.settingsScreen = new SettingsScreen(uiRoot, (s) => this.applySettings(s), () => this.settingsScreen.close());
     this.schools = new SchoolsScreen(
       uiRoot,
@@ -197,8 +200,17 @@ export class Game {
 
   // ---------------------------------------------------------------- flow
 
+  private finishTutorial(): void {
+    this.coach.stop();
+    if (!this.profile.tutorialDone) {
+      this.profile.tutorialDone = true;
+      this.persist();
+    }
+  }
+
   private toMenu(): void {
     this.setPaused(false, true);
+    this.coach.stop();
     this.match = null;
     this.state = 'menu';
     this.shop.close();
@@ -226,6 +238,9 @@ export class Game {
     const relic = this.profile.pendingRelic;
     this.profile.pendingRelic = null;
     this.persist();
+    const firstMatch = !this.profile.tutorialDone;
+    if (firstMatch) this.coach.start();
+    else this.coach.stop();
     this.match = new Match({
       seed: this.seed,
       count: COMPETITORS,
@@ -233,7 +248,9 @@ export class Game {
       humanSchool: this.profile.school,
       humanSkin: this.profile.skin,
       relic,
-      botSkill: botSkillRange(this.profile.trophies),
+      // First match: softer bots and a few seconds of grace to learn the controls.
+      botSkill: firstMatch ? [0.45, 0.7] : botSkillRange(this.profile.trophies),
+      humanGrace: firstMatch ? 12 : 0,
     });
     this.startRound();
     if (relic) this.hud.showBanner(RELICS[relic].name.toUpperCase(), RELICS[relic].text, 2.4, 'win');
@@ -247,6 +264,7 @@ export class Game {
     this.hud.setVisible(this.opts.hud);
     this.view.showLabels = true;
     this.bindWorld(m.createWorld());
+    if (this.coach.isActive) this.coach.roundStart(this.world);
     audio.setMood('fight');
     this.hud.setMatchInfo(m.currentRound, m.rounds, m.roster[m.humanId]!.gold);
     this.syncGameplayEvent();
@@ -296,6 +314,7 @@ export class Game {
       const me = m.roster[m.humanId]!;
       const place = m.standings().indexOf(me) + 1;
       const award = awardMatch(this.profile, place, me.kills, m.roster.length);
+      if (this.coach.isActive) this.finishTutorial();
       this.persist();
       this.results.open(m, award, this.profile);
       audio.play(place <= 3 ? 'victory' : 'defeat');
@@ -303,7 +322,7 @@ export class Game {
     } else {
       this.state = 'shop';
       void this.maybeMidgameAd().then(() => {
-        if (this.state === 'shop') this.shop.open(m);
+        if (this.state === 'shop') this.shop.open(m, this.coach.isActive && m.round === 1);
       });
     }
     this.syncGameplayEvent();
@@ -415,6 +434,8 @@ export class Game {
       if (steps === maxSteps) this.acc = 0;
     }
     this.hud.update(this.world, dt);
+    if (this.state === 'round') this.coach.update(this.world, dt);
+    else this.coach.update(this.world, 0);
     this.view.render(Math.min(1, this.acc / DT), this.simulating ? dt * scale : dt * 0.35, draw, dt);
     if (draw && this.autoQuality) this.trackPerf(dt);
   }
@@ -444,6 +465,7 @@ export class Game {
       if (!this.fastForward) this.playEventSounds(events, w);
       this.view.handleEvents(events);
       this.hud.handleEvents(events, w);
+      if (this.match) this.coach.onEvents(events, w);
       for (const e of events) {
         if (e.type === 'roundEnd') this.onRoundEnd(e.winnerId);
         if (e.type === 'hit' && w.humanId >= 0 && (e.targetId === w.humanId || e.sourceId === w.humanId) && e.impulse >= 16) {

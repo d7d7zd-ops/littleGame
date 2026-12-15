@@ -1,3 +1,4 @@
+import { BRAND } from '../brand';
 import { platform } from '../platform/crazygames';
 import type { Quality } from '../render/Renderer';
 
@@ -7,7 +8,7 @@ export interface Settings {
   quality: Quality | 'auto';
 }
 
-const KEY = 'warlock-brawl-settings';
+const KEY = `${BRAND.key}-settings`;
 const QUALITIES = ['auto', 'high', 'medium', 'low'];
 
 export const defaultSettings = (): Settings => ({ music: 0.6, sfx: 0.8, quality: 'auto' });

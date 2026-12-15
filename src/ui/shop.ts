@@ -47,8 +47,11 @@ export class ShopScreen {
     parent.appendChild(this.root);
   }
 
-  open(m: Match): void {
+  private tip = false;
+
+  open(m: Match, tip = false): void {
     this.match = m;
+    this.tip = tip;
     this.refresh();
     this.root.classList.remove('hidden');
   }
@@ -90,6 +93,11 @@ export class ShopScreen {
       table.appendChild(row);
     });
 
+    if (this.tip) {
+      const t = el('div', 'shop-tip');
+      t.innerHTML = '<b>TIP</b> Spend gold to <b>unlock new spells</b> (up to 4) and <b>upgrade</b> them. Unspent gold carries over to the next round.';
+      panel.append(head, t);
+    }
     const body = el('div', 'shop-body');
     body.append(cards, table);
 
@@ -98,7 +106,8 @@ export class ShopScreen {
     foot.append(el('div', 'slots', `Spell slots ${me.loadout.length}/${SHOP.maxSpells}`));
     foot.append(button('btn btn-primary', `NEXT: ROUND ${m.round + 1}/${m.rounds} ▸`, () => this.onNext()));
 
-    panel.append(head, body, foot);
+    if (!this.tip) panel.append(head);
+    panel.append(body, foot);
     this.root.appendChild(panel);
   }
 

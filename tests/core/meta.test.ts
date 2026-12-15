@@ -130,3 +130,32 @@ describe('profile', () => {
     expect(p.essence).toBe(850);
   });
 });
+
+import { DT as DT2 } from '../../src/core/config';
+
+describe('new-player onboarding', () => {
+  it('bots ignore the human during the first-round grace period', () => {
+    const m = new Match({ seed: 6, count: 10, humanId: 0, humanGrace: 12 });
+    const w = m.createWorld();
+    expect(w.humanGrace).toBe(12);
+    let hitsOnHuman = 0;
+    for (let i = 0; i < Math.round((w.fightStart + 8) / DT2); i++) {
+      w.step();
+      for (const e of w.drainEvents()) if (e.type === 'hit' && e.targetId === 0 && e.cause !== 'slam') hitsOnHuman++;
+    }
+    // Stray shots can still land, but nobody is aiming at the newcomer.
+    expect(hitsOnHuman).toBeLessThanOrEqual(1);
+    // Later rounds have no grace.
+    w.drainEvents();
+    while (!m.isOver && m.round < 1) {
+      while (w.phase !== 'over') w.step();
+      m.finishRound(w);
+    }
+    expect(m.createWorld().humanGrace).toBe(0);
+  });
+
+  it('marks returning players as having finished the tutorial', () => {
+    expect(parseProfile(JSON.stringify({ matches: 3 })).tutorialDone).toBe(true);
+    expect(parseProfile(null).tutorialDone).toBe(false);
+  });
+});
