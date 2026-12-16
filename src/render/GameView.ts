@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { ARENA } from '../core/config';
+import { ARENA, WARLOCK } from '../core/config';
+import { AimIndicator } from './AimIndicator';
 import type { GameEvent } from '../core/events';
 import type { World } from '../core/world';
 import { ArenaView } from './ArenaView';
@@ -18,7 +19,25 @@ import { LAVA_Y, setSigilTexture, WarlockView } from './WarlockView';
 interface Label {
   el: HTMLDivElement;
   bar: HTMLDivElement;
+  kb: HTMLSpanElement;
   lastHp: number;
+  lastKb: number;
+}
+
+/** Knockback % colour ramp: white → yellow → orange → red. */
+function kbColor(pct: number): string {
+  const stops: Array<[number, [number, number, number]]> = [
+    [0, [255, 255, 255]], [25, [255, 232, 90]], [55, [255, 150, 40]], [90, [255, 60, 40]],
+  ];
+  for (let i = 1; i < stops.length; i++) {
+    const [p1, c1] = stops[i]!;
+    const [p0, c0] = stops[i - 1]!;
+    if (pct <= p1) {
+      const t = (pct - p0) / (p1 - p0);
+      return `rgb(${c0.map((v, k) => Math.round(v + (c1[k]! - v) * t)).join(',')})`;
+    }
+  }
+  return 'rgb(255,60,40)';
 }
 
 /** Presentation of a World: reads state, consumes events, never mutates the simulation. */
@@ -33,6 +52,8 @@ export class GameView {
   private readonly walls: WallViews;
   private readonly runes: RuneViews;
   private readonly waves = new Shockwaves();
+  private aim: AimIndicator | null = null;
+  private readonly aimPoint = { x: 0, z: 0 };
   /** Cinematic focus (slow-mo highlight): world XZ + strength 0..1. */
   private cine = { x: 0, z: 0, k: 0, target: 0 };
   private warlocks: WarlockView[] = [];
@@ -97,20 +118,33 @@ export class GameView {
     for (const w of world.warlocks) {
       const el = document.createElement('div');
       el.className = 'wl-label' + (w.isPlayer ? ' is-player' : '');
-      const name = document.createElement('div');
+      const nameRow = document.createElement('div');
+      nameRow.className = 'wl-row';
+      const name = document.createElement('span');
       name.className = 'wl-name';
       name.textContent = w.name;
       name.style.color = '#' + teamColor(w.colorIndex).getHexString();
+      const kb = document.createElement('span');
+      kb.className = 'wl-kb';
+      nameRow.append(name, kb);
       const barWrap = document.createElement('div');
       barWrap.className = 'wl-bar';
       const bar = document.createElement('div');
       bar.className = 'wl-bar-fill';
       barWrap.appendChild(bar);
-      el.append(name, barWrap);
+      el.append(nameRow, barWrap);
       this.labelRoot.appendChild(el);
-      this.labels.push({ el, bar, lastHp: -1 });
+      this.labels.push({ el, bar, kb, lastHp: -1, lastKb: -1 });
     }
     this.followId = world.humanId;
+    if (this.aim) {
+      this.renderer.scene.remove(this.aim.group);
+      this.aim = null;
+    }
+    if (world.humanId >= 0) {
+      this.aim = new AimIndicator(teamColor(world.warlocks[world.humanId]!.colorIndex));
+      this.renderer.scene.add(this.aim.group);
+    }
     const focus = world.humanId >= 0 ? world.warlocks[world.humanId]!.pos : { x: 0, y: 0 };
     this.rig.snap(focus.x * 0.6, focus.y * 0.6, world.arena.groundRadius);
   }
@@ -228,6 +262,12 @@ export class GameView {
   }
 
   /** Draw a frame. alpha = interpolation factor between previous and current sim step. */
+  /** Cursor ground point of the human player (for the aim guide). */
+  setAim(x: number, z: number): void {
+    this.aimPoint.x = x;
+    this.aimPoint.z = z;
+  }
+
   /** Start/stop the cinematic highlight focus. */
   setHighlight(on: boolean, x = 0, z = 0): void {
     this.cine.target = on ? 1 : 0;
@@ -267,6 +307,16 @@ export class GameView {
     this.walls.sync(world.walls, dt, world.time);
     this.runes.sync(world.runes, t, world.time);
     this.waves.update(dt);
+
+    // Aim guide for the human.
+    if (this.aim && world.humanId >= 0) {
+      const me = world.warlocks[world.humanId]!;
+      const px = me.prevPos.x + (me.pos.x - me.prevPos.x) * alpha;
+      const pz = me.prevPos.y + (me.pos.y - me.prevPos.y) * alpha;
+      const show = me.alive && world.phase === 'fight' && me.tumble <= 0 && this.showLabels;
+      const ready = me.cooldowns.fireball <= 0 && me.castLock <= 0;
+      this.aim.update(realDt, show, px, pz, this.aimPoint.x, this.aimPoint.z, world.spellStats(me, 'fireball').range, ready);
+    }
 
     // Ambient embers rising from the lava around the island.
     this.emberAcc += dt * 26;
@@ -356,6 +406,21 @@ export class GameView {
         const pct = hp / 100;
         l.bar.style.width = `${pct * 100}%`;
         l.bar.style.background = pct > 0.6 ? '#7dff6a' : pct > 0.3 ? '#ffd23a' : '#ff4a3a';
+      }
+      // Knockback multiplier (Smash-style %): the higher, the farther they fly.
+      const kb = Math.round(wl.damageTaken * WARLOCK.knockbackScale * 100);
+      if (kb !== l.lastKb) {
+        const grew = kb > l.lastKb && l.lastKb >= 0;
+        l.lastKb = kb;
+        l.kb.textContent = `${kb}%`;
+        l.kb.style.color = kbColor(kb);
+        l.kb.style.display = kb > 0 || wl.isPlayer ? '' : 'none';
+        l.kb.classList.toggle('hot', kb >= 60);
+        if (grew) {
+          l.kb.classList.remove('bump');
+          void l.kb.offsetWidth;
+          l.kb.classList.add('bump');
+        }
       }
     }
   }

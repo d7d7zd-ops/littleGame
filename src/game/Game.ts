@@ -453,6 +453,7 @@ export class Game {
         this.playerInput,
       );
       this.inputMap.set(w.humanId, this.playerInput);
+      this.view.setAim(this.playerInput.aimX, this.playerInput.aimY);
     }
     w.step(this.inputMap);
     const events = w.drainEvents();

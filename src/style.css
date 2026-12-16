@@ -1,9 +1,24 @@
+/* Bundled OFL fonts (licence texts shipped in public/licenses/). */
+@font-face {
+  font-family: 'Cinzel';
+  src: url('./assets/fonts/cinzel-latin.woff2') format('woff2');
+  font-weight: 400 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Nunito';
+  src: url('./assets/fonts/nunito-latin.woff2') format('woff2');
+  font-weight: 200 1000;
+  font-display: swap;
+}
+
 :root {
   --ink: #fff4e6;
   --ember: #ff8a2a;
   --gold: #ffd36a;
   --panel: rgba(12, 6, 10, 0.62);
-  font-family: 'Trebuchet MS', 'Segoe UI', system-ui, sans-serif;
+  font-family: 'Nunito', 'Trebuchet MS', 'Segoe UI', system-ui, sans-serif;
+  --display: 'Cinzel', 'Trebuchet MS', serif;
 }
 * { box-sizing: border-box; }
 html, body {
@@ -404,3 +419,25 @@ kbd {
   .coach { top: 56%; padding: 6px 10px; }
   .coach-text { font-size: 14px; }
 }
+
+/* ---------------- Display typography ---------------- */
+.loading-title, .menu-title, .hud-banner, .hud-highlight, .results-title, .shop-title, .modal-title, .pause-title,
+.podium-rank, .standings-title, .rank-name, .school-name, .relic-name, .menu-play, .btn-primary {
+  font-family: var(--display);
+}
+.menu-title span:first-child { letter-spacing: 8px; }
+.menu-title span:last-child { letter-spacing: 12px; }
+.hud-highlight { font-style: normal; letter-spacing: 4px; }
+.hud-banner.count { font-family: var(--display); }
+
+/* Knockback % on world labels */
+.wl-row { display: flex; align-items: baseline; gap: 5px; }
+.wl-kb {
+  font-family: var(--display); font-weight: 900; font-size: 13px; text-shadow: 0 1px 2px #000, 0 0 6px rgba(0, 0, 0, .9);
+  display: inline-block; transform-origin: 50% 70%;
+}
+.wl-kb.bump { animation: kb-bump .3s ease-out; }
+@keyframes kb-bump { 0% { transform: scale(1.7); } 100% { transform: scale(1); } }
+.wl-kb.hot { animation: kb-hot .6s ease-in-out infinite alternate; }
+@keyframes kb-hot { from { text-shadow: 0 1px 2px #000, 0 0 4px #f30; } to { text-shadow: 0 1px 2px #000, 0 0 12px #f60; } }
+.wl-label.is-player .wl-kb { font-size: 15px; }
