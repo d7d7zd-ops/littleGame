@@ -11,7 +11,7 @@ npm run lint       # includes the "src/core must not import three" rule
 npm run build      # production bundle in dist/
 ```
 
-Debug URL flags: `?fakeads=1` (simulate CrazyGames ads locally), `?bots=1` (spectate an all-bot match), `?seed=123`, `?q=low|medium|high`, `?hud=0`, `?manual=1` (no rAF loop; drive with `window.__wb.advance(seconds)`).
+Debug URL flags: `?fakeads=1` (simulate CrazyGames ads locally), `?mod=meteors|ice|gale|frenzy|quake|heavy|runestorm` (force a round modifier in bot/attract worlds), `?bots=1` (spectate an all-bot match), `?seed=123`, `?q=low|medium|high`, `?hud=0`, `?manual=1` (no rAF loop; drive with `window.__wb.advance(seconds)`).
 
 Visual self-check: `npm run build && npx vite preview` then `npm run shots` (writes PNGs to `shots/`).
 Package for upload: `npm run package` → `molten-magi.zip`. Store art candidates: `npm run promo` (needs preview server).

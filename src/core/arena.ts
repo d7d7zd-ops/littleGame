@@ -6,7 +6,10 @@ export class Arena {
   /** Fight-time (seconds since fight start) of the next warning; Infinity when done. */
   private nextWarnAt: number;
 
-  constructor() {
+  private readonly interval: number;
+
+  constructor(firstCollapseAt: number = ARENA.firstCollapseAt, collapseInterval: number = ARENA.collapseInterval) {
+    this.interval = collapseInterval;
     const radii = ARENA.ringRadii;
     this.rings = radii.map((outer, i) => ({
       index: i,
@@ -15,7 +18,7 @@ export class Arena {
       state: 'solid' as const,
       stateTime: 0,
     }));
-    this.nextWarnAt = ARENA.firstCollapseAt;
+    this.nextWarnAt = firstCollapseAt;
   }
 
   /** Radius of solid ground (includes rings that are only warning). */
@@ -64,7 +67,7 @@ export class Arena {
           break;
         }
       }
-      this.nextWarnAt += ARENA.collapseInterval;
+      this.nextWarnAt += this.interval;
     }
     return out;
   }

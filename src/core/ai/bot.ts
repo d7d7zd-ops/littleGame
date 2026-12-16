@@ -1,4 +1,5 @@
 import { RUNES, WARLOCK } from '../config';
+import { METEOR } from '../modifiers';
 import type { Rng } from '../rng';
 import type { PersonalityId, PlayerInput, Projectile, SpellId, Warlock } from '../types';
 import type { World } from '../world';
@@ -157,6 +158,17 @@ export class BotBrain {
     if (this.dodgeTimer > 0) {
       mx = mx * 0.3 + this.dodgeX * 1.6;
       my = my * 0.3 + this.dodgeY * 1.6;
+    }
+    // Step out of meteor warning circles.
+    for (const m of world.meteors) {
+      const dx = me.pos.x - m.x;
+      const dy = me.pos.y - m.y;
+      const d = Math.hypot(dx, dy);
+      if (d < METEOR.radius + 1.3 && this.rng.next() < 0.5 + this.p.dodge * 0.5) {
+        const k = 2.2 * (1 - d / (METEOR.radius + 1.3)) + 0.6;
+        mx += (d > 0.01 ? dx / d : 1) * k;
+        my += (d > 0.01 ? dy / d : 0) * k;
+      }
     }
 
     // --- Edge / lava avoidance (highest priority) ---

@@ -2,6 +2,7 @@ import type { GameEvent } from '../core/events';
 import { MATCH, RUNES, WARLOCK, ROUND } from '../core/config';
 import type { RuneKind, SpellId } from '../core/types';
 import { SPELL_KEY_LABEL } from '../input/Input';
+import { MODIFIERS, type ModifierId } from '../core/modifiers';
 
 export const SPELL_NAMES: Record<SpellId, string> = {
   fireball: 'Fireball',
@@ -57,6 +58,8 @@ export class Hud {
   private now = 0;
   private readonly roundPill: HTMLDivElement;
   private readonly goldPill: HTMLDivElement;
+  private readonly modPill: HTMLDivElement;
+  private modifier: ModifierId = 'none';
   private readonly skip: HTMLButtonElement;
   private gold = 0;
   private names: string[] = [];
@@ -69,10 +72,12 @@ export class Hud {
     this.timer = el('div', 'hud-timer');
     this.roundPill = el('div', 'hud-round');
     this.goldPill = el('div', 'hud-gold');
-    top.append(this.roundPill, this.alive, this.timer, this.goldPill);
+    this.modPill = el('div', 'hud-mod');
+    top.append(this.roundPill, this.alive, this.timer, this.goldPill, this.modPill);
     this.skip = el('button', 'hud-skip', 'SKIP ROUND ▸');
     this.skip.addEventListener('click', (e) => {
       e.stopPropagation();
+      this.skip.blur();
       onSkip();
       this.skip.classList.remove('show');
     });
@@ -149,6 +154,12 @@ export class Hud {
   }
 
   attach(world: World): void {
+    this.modifier = world.modifier;
+    const md = MODIFIERS[world.modifier];
+    this.modPill.textContent = md.name.toUpperCase();
+    this.modPill.title = md.text;
+    this.modPill.style.setProperty('--mc', md.color);
+    this.modPill.style.display = world.modifier === 'none' ? 'none' : '';
     this.roundPill.style.display = 'none';
     this.bottom.style.opacity = '1';
     this.goldPill.style.display = 'none';
@@ -254,7 +265,11 @@ export class Hud {
     if (world.phase === 'countdown') {
       const c = Math.ceil(world.fightStart - world.time);
       this.timer.textContent = '';
-      if (c > 0) this.showBanner(String(c), 'Knock rivals into the lava!', 0.3, 'count');
+      if (c > 0) {
+        const md = MODIFIERS[this.modifier];
+        this.showBanner(String(c), this.modifier === 'none' ? 'Knock rivals into the lava!' : `${md.name.toUpperCase()} — ${md.text}`, 0.3, 'count');
+        this.bannerSub.style.color = this.modifier === 'none' ? '' : md.color;
+      }
     } else {
       const left = Math.max(0, ROUND.duration - world.fightTime);
       this.timer.textContent = `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`;

@@ -3,6 +3,7 @@ import type { Competitor, Match } from '../core/match';
 import { SPELL_IDS, type SpellId } from '../core/types';
 import { priceOf, scaledSpell, STARTER_SPELLS, UPGRADE_TRACKS, trackLabel, type ShopItem, type UpgradeTrack } from '../core/upgrades';
 import { button, el } from './dom';
+import { MODIFIERS } from '../core/modifiers';
 import { SPELL_NAMES } from './hud';
 import { SPELL_KEY_LABEL } from '../input/Input';
 
@@ -104,6 +105,11 @@ export class ShopScreen {
     // Footer
     const foot = el('div', 'shop-foot');
     foot.append(el('div', 'slots', `Spell slots ${me.loadout.length}/${SHOP.maxSpells}`));
+    const md = MODIFIERS[m.nextModifier];
+    const next = el('div', 'next-mod');
+    next.style.setProperty('--mc', md.color);
+    next.append(el('span', 'next-mod-label', 'NEXT ROUND'), el('b', undefined, md.name), el('span', 'next-mod-text', md.text));
+    foot.append(next);
     foot.append(button('btn btn-primary', `NEXT: ROUND ${m.round + 1}/${m.rounds} ▸`, () => this.onNext()));
 
     if (!this.tip) panel.append(head);

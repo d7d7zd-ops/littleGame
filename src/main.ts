@@ -1,6 +1,7 @@
 import './style.css';
 import { audio } from './audio/Audio';
 import { Game } from './game/Game';
+import type { ModifierId } from './core/modifiers';
 import { platform } from './platform/crazygames';
 import type { Quality } from './render/Renderer';
 
@@ -19,6 +20,7 @@ async function boot(): Promise<void> {
     botsOnly: params.get('bots') === '1',
     quality: q === 'low' || q === 'medium' || q === 'high' ? (q as Quality) : undefined,
     hud: params.get('hud') !== '0',
+    modifier: (params.get('mod') as ModifierId | null) ?? undefined,
   });
 
   // Debug hooks for automated screenshots / QA, only with debug flags in the URL.

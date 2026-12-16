@@ -14,6 +14,7 @@ import { botSkillRange, SKIN_IDS } from '../core/meta';
 import { awardMatch, buyOrEquipSkin, isSchoolUnlocked, type Profile } from '../core/profile';
 import { RELICS, rollRelicOffer } from '../core/relics';
 import { Rng } from '../core/rng';
+import { RANDOM_MODIFIERS, type ModifierId } from '../core/modifiers';
 import { PortraitRenderer } from '../render/Portraits';
 import { loadProfile, saveProfile } from './profileStore';
 import { audio, type SfxName } from '../audio/Audio';
@@ -41,6 +42,8 @@ export interface GameOptions {
   botsOnly: boolean;
   quality?: Quality;
   hud: boolean;
+  /** Debug: force a round modifier for attract / bot worlds. */
+  modifier?: ModifierId;
 }
 
 const COMPETITORS = 10;
@@ -104,6 +107,9 @@ export class Game {
     uiRoot.appendChild(labelRoot);
     this.view = new GameView(canvas, labelRoot, fixedQuality ?? 'high');
     this.setupAudio();
+    this.view.onAmbientSound = (n) => {
+      if (this.state === 'round' || this.state === 'menu') audio.play(n, undefined, undefined, this.state === 'menu' ? 0.3 : 1);
+    };
     this.input = new Input(canvas);
     this.hud = new Hud(uiRoot, teamHex, () => this.skipRound());
     this.menu = new MenuScreen(uiRoot, {
@@ -186,7 +192,10 @@ export class Game {
         e.preventDefault();
         this.setPaused(!this.userPaused);
       }
-      if (e.code === 'Enter' && this.state === 'shop') this.closeShop();
+      if (e.code === 'Enter' && this.state === 'shop') {
+        e.preventDefault();
+        this.closeShop();
+      }
     });
 
     if (opts.botsOnly) {
@@ -227,7 +236,10 @@ export class Game {
 
   private newAttractWorld(): void {
     this.seed = (this.seed * 1664525 + 1013904223) >>> 0;
-    this.bindWorld(new World({ seed: this.seed, count: COMPETITORS - 1, humanId: -1 }));
+    // Attract mode shows off round modifiers half of the time.
+    const r = new Rng(this.seed);
+    const modifier = this.opts.modifier ?? (r.next() < 0.5 ? 'none' : r.pick(RANDOM_MODIFIERS));
+    this.bindWorld(new World({ seed: this.seed, count: COMPETITORS - 1, humanId: -1, modifier }));
   }
 
   startMatch(): void {
@@ -258,6 +270,8 @@ export class Game {
 
   private startRound(): void {
     const m = this.match!;
+    // Gameplay owns the keyboard: drop focus from any UI element.
+    (document.activeElement as HTMLElement | null)?.blur?.();
     this.state = 'round';
     this.fastForward = false;
     this.view.rig.orbit = false;
@@ -603,6 +617,12 @@ export class Game {
           break;
         case 'runePickup':
           p('rune', e.x, e.y, e.id === w.humanId ? 1.3 : 0.6);
+          break;
+        case 'meteorWarn':
+          p('meteorFall', e.x, e.y, 0.8);
+          break;
+        case 'meteorImpact':
+          p('meteorImpact', e.x, e.y);
           break;
         case 'roundStart':
           p('roundStart');

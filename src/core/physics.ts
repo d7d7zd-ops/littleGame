@@ -3,7 +3,16 @@ import { clamp } from './math/vec2';
 import type { PlayerInput, Warlock } from './types';
 
 /** Integrate one warlock's movement for dt. Walk velocity steers toward intent; knock velocity decays. */
-export function integrateWarlock(w: Warlock, input: PlayerInput | null, dt: number, inLavaSlow: boolean, speedMul = 1, chargeSpeed = 0): void {
+export function integrateWarlock(
+  w: Warlock,
+  input: PlayerInput | null,
+  dt: number,
+  inLavaSlow: boolean,
+  speedMul = 1,
+  chargeSpeed = 0,
+  frictionMul = 1,
+  accelMul = 1,
+): void {
   if (w.chargeTime > 0) {
     // Shield charge: fixed-velocity dash, immune to knockback.
     w.walkVel.x = w.chargeDirX * chargeSpeed;
@@ -36,7 +45,7 @@ export function integrateWarlock(w: Warlock, input: PlayerInput | null, dt: numb
   const dx = tx - w.walkVel.x;
   const dy = ty - w.walkVel.y;
   const dl = Math.hypot(dx, dy);
-  const maxDv = WARLOCK.accel * dt * (w.tumble > 0 ? 0.35 : 1);
+  const maxDv = WARLOCK.accel * accelMul * dt * (w.tumble > 0 ? 0.35 : 1);
   if (dl <= maxDv) {
     w.walkVel.x = tx;
     w.walkVel.y = ty;
@@ -46,7 +55,7 @@ export function integrateWarlock(w: Warlock, input: PlayerInput | null, dt: numb
   }
 
   // Exponential decay of knockback.
-  const fr = w.tumble > 0 ? WARLOCK.tumbleFriction : WARLOCK.friction;
+  const fr = (w.tumble > 0 ? WARLOCK.tumbleFriction : WARLOCK.friction) * frictionMul;
   const decay = Math.exp(-fr * dt);
   w.knockVel.x *= decay;
   w.knockVel.y *= decay;

@@ -333,6 +333,22 @@ const SFX = {
     a._tone('sine', 70, 28, t, 1.4, 0.5 * v, o);
     for (let i = 0; i < 5; i++) a._noise(t + 0.1 + i * 0.13, 0.06, 0.2 * v, o, 'bandpass', 1200 + i * 200, 600, 2);
   },
+  meteorFall: (a, t, o, v) => {
+    a._tone('sine', 2400, 300, t, 1.3, 0.12 * v, o, 0.05);
+    a._noise(t + 0.4, 0.9, 0.12 * v, o, 'bandpass', 3000, 600, 1.5, 0.3);
+  },
+  meteorImpact: (a, t, o, v) => {
+    a._noise(t, 1.0, 0.7 * v, o, 'lowpass', 2600, 90, 0.7, 0.005);
+    a._tone('sine', 85, 30, t, 0.9, 0.6 * v, o);
+    a._noise(t, 0.12, 0.3 * v, o, 'highpass', 4000, 2000);
+  },
+  gust: (a, t, o, v) => {
+    a._noise(t, 2.2, 0.16 * v, o, 'bandpass', 500, 1400, 0.7, 0.6);
+  },
+  rumble: (a, t, o, v) => {
+    a._noise(t, 1.1, 0.35 * v, o, 'lowpass', 220, 60, 1, 0.05);
+    a._tone('sine', 48, 36, t, 1.0, 0.3 * v, o, 0.05);
+  },
   rune: (a, t, o, v) => {
     [72, 76, 79, 84].forEach((n, i) => a._tone('triangle', midi(n), midi(n), t + i * 0.06, 0.35, 0.1 * v, o));
   },

@@ -441,3 +441,16 @@ kbd {
 .wl-kb.hot { animation: kb-hot .6s ease-in-out infinite alternate; }
 @keyframes kb-hot { from { text-shadow: 0 1px 2px #000, 0 0 4px #f30; } to { text-shadow: 0 1px 2px #000, 0 0 12px #f60; } }
 .wl-label.is-player .wl-kb { font-size: 15px; }
+
+/* Round modifiers */
+.hud-mod {
+  --mc: #ffd36a; background: var(--panel); padding: 6px 14px; border-radius: 8px; font-weight: 900; font-size: 14px; letter-spacing: 1.5px;
+  color: var(--mc); border: 1px solid color-mix(in srgb, var(--mc) 55%, transparent); text-shadow: 0 0 8px color-mix(in srgb, var(--mc) 60%, transparent);
+  font-family: var(--display); align-self: center;
+}
+.next-mod { --mc: #ffd36a; display: flex; align-items: baseline; gap: 8px; flex: 1; justify-content: center; font-size: 14px; padding: 0 12px; }
+.next-mod b { color: var(--mc); font-family: var(--display); font-size: 17px; letter-spacing: 1px; text-shadow: 0 0 10px color-mix(in srgb, var(--mc) 50%, transparent); }
+.next-mod-label { font-size: 10px; letter-spacing: 2px; opacity: .6; font-weight: 900; }
+.next-mod-text { opacity: .85; }
+@media (max-height: 560px), (max-width: 900px) { .next-mod-text { display: none; } .hud-mod { font-size: 11px; padding: 4px 8px; } }
+.hud-banner-sub.show { display: inline-block; background: rgba(12, 4, 4, .72); padding: 5px 16px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .12); }

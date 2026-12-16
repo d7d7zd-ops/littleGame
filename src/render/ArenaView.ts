@@ -44,6 +44,9 @@ export class ArenaView {
   private readonly rockMat: THREE.MeshStandardMaterial;
   private readonly runeStrip: THREE.CanvasTexture;
   private time = 0;
+  private frost = 0;
+  private frostTarget = 0;
+  private readonly sideBase = new THREE.Color();
 
   constructor(radii: readonly number[], private readonly particles: Particles) {
     this.maps = createStoneMaps(512, 1337);
@@ -61,6 +64,7 @@ export class ArenaView {
       flatShading: true,
     });
     addMacroVariation(this.sideMat);
+    this.sideBase.copy(this.sideMat.color);
     this.rockMat = new THREE.MeshStandardMaterial({
       color: new THREE.Color(0.16, 0.13, 0.14),
       roughness: 0.95,
@@ -234,8 +238,29 @@ export class ArenaView {
     return this.rings[0]!.outer;
   }
 
+  /** Frozen Island modifier: frosty stone (eases in/out). */
+  setFrost(on: boolean): void {
+    this.frostTarget = on ? 1 : 0;
+  }
+
+  private applyFrost(dt: number): void {
+    const prev = this.frost;
+    this.frost += (this.frostTarget - this.frost) * Math.min(1, dt * 2.5);
+    if (Math.abs(this.frost - prev) < 1e-4 && this.frost !== this.frostTarget) return;
+    const f = this.frost;
+    frostUniform.value = f;
+    for (const rv of this.rings) {
+      rv.topMat.color.setRGB(1 - 0.18 * f, 1 - 0.02 * f, 1 + 0.2 * f);
+      rv.topMat.roughness = 0.82 - 0.42 * f;
+      rv.topMat.metalness = 0.05 + 0.15 * f;
+      if (rv.state === 'solid') rv.topMat.emissive.setRGB(1.0 - 0.6 * f, 0.45 + 0.45 * f, 0.15 + 0.95 * f);
+    }
+    this.sideMat.color.copy(this.sideBase).lerp(new THREE.Color(0.7, 0.85, 1.05), f * 0.7);
+  }
+
   update(dt: number, coreRings: readonly Ring[]): { collapsedNow: number[] } {
     this.time += dt;
+    this.applyFrost(dt);
     const collapsedNow: number[] = [];
     for (const rv of this.rings) {
       const cr = coreRings[rv.index];
@@ -330,8 +355,12 @@ export class ArenaView {
  * Breaks up texture tiling: a large-scale world-space value-noise tint (brightness + slight
  * warm/cool shift + soot patches) multiplied into the material's diffuse colour.
  */
+/** Shared frost amount (0..1) for every stone material (Frozen Island modifier). */
+const frostUniform = { value: 0 };
+
 function addMacroVariation(mat: THREE.MeshStandardMaterial): void {
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uFrost = frostUniform;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vMacroPos;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMacroPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
@@ -340,6 +369,7 @@ function addMacroVariation(mat: THREE.MeshStandardMaterial): void {
         '#include <common>',
         `#include <common>
         varying vec3 vMacroPos;
+        uniform float uFrost;
         float mHash(vec2 p) { p = fract(p * vec2(234.34, 435.345)); p += dot(p, p + 34.23); return fract(p.x * p.y); }
         float mNoise(vec2 p) {
           vec2 i = floor(p); vec2 f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
@@ -355,6 +385,9 @@ function addMacroVariation(mat: THREE.MeshStandardMaterial): void {
           float soot = smoothstep(0.62, 0.8, mNoise(q * 0.11 + 19.0));
           vec3 tint = mix(vec3(0.55, 0.6, 0.72), vec3(1.35, 1.18, 1.0), smoothstep(0.28, 0.72, n));
           diffuseColor.rgb *= tint * (1.0 - soot * 0.45);
+          // Frost: pale ice settles on the stone, thicker in patches.
+          float ice = uFrost * (0.55 + 0.45 * smoothstep(0.3, 0.7, mNoise(q * 0.35 + 3.7)));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.78, 0.95) * (0.75 + 0.5 * n), ice * 0.62);
         }`,
       );
   };

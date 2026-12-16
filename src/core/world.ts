@@ -1,6 +1,7 @@
 import { BotBrain, loadoutFor } from './ai/bot';
 import { Arena } from './arena';
-import { DT, LAUNCH_IMPULSE, ROUND, RUNES, SPELLS, WARLOCK } from './config';
+import { METEOR, rulesFor, windAngle, type ModifierId, type ModifierRules } from './modifiers';
+import { ARENA, DT, LAUNCH_IMPULSE, ROUND, RUNES, SPELLS, WARLOCK } from './config';
 import type { GameEvent } from './events';
 import { v2 } from './math/vec2';
 import { integrateWarlock, resolveWarlockCollisions } from './physics';
@@ -37,6 +38,16 @@ export interface WorldOptions {
   botSkill?: [number, number];
   /** Fight seconds during which bots won't pick the human as a target (new-player grace). */
   humanGrace?: number;
+  /** Arena modifier for this round. */
+  modifier?: ModifierId;
+}
+
+export interface Meteor {
+  id: number;
+  x: number;
+  y: number;
+  warnAt: number;
+  impactAt: number;
 }
 
 export interface RosterEntry {
@@ -74,7 +85,12 @@ const KILL_CREDIT_WINDOW = 7;
 
 export class World {
   readonly rng: Rng;
-  readonly arena = new Arena();
+  readonly arena: Arena;
+  readonly modifier: ModifierId;
+  readonly rules: ModifierRules;
+  readonly meteors: Meteor[] = [];
+  private nextMeteorAt = METEOR.firstAt;
+  private readonly windSeed: number;
   readonly warlocks: Warlock[] = [];
   readonly projectiles: Projectile[] = [];
   readonly walls: Wall[] = [];
@@ -97,6 +113,10 @@ export class World {
 
   constructor(opts: WorldOptions) {
     this.rng = new Rng(opts.seed);
+    this.modifier = opts.modifier ?? 'none';
+    this.rules = rulesFor(this.modifier, { firstCollapseAt: ARENA.firstCollapseAt, collapseInterval: ARENA.collapseInterval, runeMax: RUNES.maxActive });
+    this.arena = new Arena(this.rules.collapseFirstAt, this.rules.collapseInterval);
+    this.windSeed = opts.seed >>> 0;
     this.humanId = opts.humanId;
     this.humanGrace = opts.humanGrace ?? 0;
     const names = opts.names ?? shuffle(BOT_NAMES.slice(), this.rng);
@@ -168,6 +188,13 @@ export class World {
     return c;
   }
 
+  /** Current wind direction (unit vector) or null when calm. */
+  wind(): { x: number; y: number; strength: number } | null {
+    if (this.rules.wind <= 0) return null;
+    const a = windAngle(this.fightTime, this.windSeed);
+    return { x: Math.cos(a), y: Math.sin(a), strength: this.rules.wind };
+  }
+
   /** Effective (upgraded) tuning of a spell for this warlock. */
   spellStats<S extends SpellId>(w: Warlock, id: S): SpellStats<S> {
     return scaledSpell(id, w.levels[id]);
@@ -218,12 +245,20 @@ export class World {
    * Damage + knockback. Knockback scales with total damage already taken and with buffs.
    * `cause` identifies the spell for presentation.
    */
-  applyHit(target: Warlock, sourceId: number, dirX: number, dirY: number, damage: number, knockback: number, cause: SpellId | 'slam' = 'fireball'): void {
+  applyHit(
+    target: Warlock,
+    sourceId: number,
+    dirX: number,
+    dirY: number,
+    damage: number,
+    knockback: number,
+    cause: SpellId | 'slam' | 'meteor' = 'fireball',
+  ): void {
     if (!target.alive) return;
     const src = sourceId >= 0 ? this.warlocks[sourceId] : undefined;
     let kbMul = 1;
     if (src && src.buffs.power > 0 && cause !== 'slam') kbMul *= RUNES.power.knockbackMul;
-    kbMul *= target.passive.kbTakenMul;
+    kbMul *= target.passive.kbTakenMul * this.rules.kbMul;
     if (target.buffs.ward > 0) {
       kbMul *= RUNES.ward.knockbackMul;
       damage *= RUNES.ward.damageMul;
@@ -249,11 +284,11 @@ export class World {
   predictStop(w: Warlock): { x: number; y: number } {
     const kv = Math.hypot(w.knockVel.x, w.knockVel.y);
     if (kv < 1e-3) return { x: w.pos.x, y: w.pos.y };
-    const k1 = WARLOCK.tumbleFriction;
+    const k1 = WARLOCK.tumbleFriction * this.rules.frictionMul;
     const T = w.tumble;
     const d1 = (kv / k1) * (1 - Math.exp(-k1 * T));
     const v2_ = kv * Math.exp(-k1 * T);
-    const d = d1 + v2_ / WARLOCK.friction;
+    const d = d1 + v2_ / (WARLOCK.friction * this.rules.frictionMul);
     return { x: w.pos.x + (w.knockVel.x / kv) * d, y: w.pos.y + (w.knockVel.y / kv) * d };
   }
 
@@ -316,7 +351,7 @@ export class World {
       if (s && this.canCast(w, s)) {
         const def = SPELL_REGISTRY[s];
         if (def.cast(this, w, input.aimX, input.aimY)) {
-          w.cooldowns[s] = this.spellStats(w, s).cooldown;
+          w.cooldowns[s] = this.spellStats(w, s).cooldown * this.rules.cdMul;
           w.castLock = def.castLock;
           w.lastCastTime = this.time;
         }
@@ -328,8 +363,25 @@ export class World {
       if (!w.alive) continue;
       const wasCharging = w.chargeTime > 0;
       const speedMul = (w.buffs.haste > 0 ? RUNES.haste.speedMul : 1) * w.passive.speedMul;
-      integrateWarlock(w, resolved.get(w.id)!, dt, w.inLava, speedMul, w.chargeTime > 0 ? this.spellStats(w, 'charge').speed : 0);
+      integrateWarlock(
+        w,
+        resolved.get(w.id)!,
+        dt,
+        w.inLava,
+        speedMul,
+        w.chargeTime > 0 ? this.spellStats(w, 'charge').speed : 0,
+        this.rules.frictionMul,
+        this.rules.accelMul,
+      );
       if (wasCharging && w.chargeTime === 0) this.emit({ type: 'chargeEnd', t: this.time, id: w.id });
+    }
+    const wind = fighting ? this.wind() : null;
+    if (wind) {
+      for (const w of this.warlocks) {
+        if (!w.alive || w.chargeTime > 0) continue;
+        w.knockVel.x += wind.x * wind.strength * dt;
+        w.knockVel.y += wind.y * wind.strength * dt;
+      }
     }
     this.chargeContacts();
     resolveWarlockCollisions(this.warlocks, (src, dst, imp) => {
@@ -352,8 +404,16 @@ export class World {
       this.checkLaunch(dst, credit, imp);
     });
 
-    // 4. Projectiles + walls
+    // 4. Projectiles + walls + meteors
+    if (wind) {
+      for (const p of this.projectiles) {
+        if (p.kind === 'hook') continue;
+        p.vel.x += wind.x * wind.strength * 0.9 * dt;
+        p.vel.y += wind.y * wind.strength * 0.9 * dt;
+      }
+    }
     this.stepProjectiles(dt);
+    if (fighting && this.rules.meteors) this.stepMeteors();
     for (let i = this.walls.length - 1; i >= 0; i--) if (this.time >= this.walls[i]!.expires) this.walls.splice(i, 1);
 
     // 5. Runes
@@ -444,8 +504,8 @@ export class World {
 
   private stepRunes(): void {
     if (this.fightTime >= this.nextRuneAt) {
-      this.nextRuneAt += RUNES.interval * this.rng.range(0.8, 1.2);
-      if (this.runes.length < RUNES.maxActive) {
+      this.nextRuneAt += RUNES.interval * this.rules.runeIntervalMul * this.rng.range(0.8, 1.2);
+      if (this.runes.length < this.rules.runeMaxActive) {
         const maxR = Math.max(2, this.arena.safeRadius - 2);
         // Try a few spots away from other runes.
         for (let attempt = 0; attempt < 8; attempt++) {
@@ -472,6 +532,53 @@ export class World {
         this.runes.splice(i, 1);
         break;
       }
+    }
+  }
+
+  private stepMeteors(): void {
+    if (this.fightTime >= this.nextMeteorAt) {
+      this.nextMeteorAt += METEOR.interval * this.rng.range(0.7, 1.3);
+      const ground = this.arena.groundRadius;
+      let x: number;
+      let y: number;
+      const living = this.warlocks.filter((w) => w.alive && !w.inLava);
+      if (living.length && this.rng.next() < 0.6) {
+        // Aim near a mage (they get a warning circle to step out of).
+        const t = this.rng.pick(living);
+        x = t.pos.x + this.rng.signed() * 2;
+        y = t.pos.y + this.rng.signed() * 2;
+      } else {
+        const a = this.rng.range(0, Math.PI * 2);
+        const r = Math.sqrt(this.rng.next()) * Math.max(2, ground - 1);
+        x = Math.cos(a) * r;
+        y = Math.sin(a) * r;
+      }
+      const m: Meteor = { id: this.nextId++, x, y, warnAt: this.time, impactAt: this.time + METEOR.warn };
+      this.meteors.push(m);
+      this.emit({ type: 'meteorWarn', t: this.time, meteorId: m.id, x, y, impactAt: m.impactAt });
+    }
+    for (let i = this.meteors.length - 1; i >= 0; i--) {
+      const m = this.meteors[i]!;
+      if (this.time < m.impactAt) continue;
+      this.meteors.splice(i, 1);
+      const reach = METEOR.radius + WARLOCK.radius;
+      for (const w of this.warlocks) {
+        if (!w.alive) continue;
+        const dx = w.pos.x - m.x;
+        const dy = w.pos.y - m.y;
+        const d = Math.hypot(dx, dy);
+        if (d > reach) continue;
+        const falloff = 1 - (d / reach) * 0.5;
+        let nx = dx / (d || 1);
+        let ny = dy / (d || 1);
+        if (d < 0.05) {
+          const a = this.rng.range(0, Math.PI * 2);
+          nx = Math.cos(a);
+          ny = Math.sin(a);
+        }
+        this.applyHit(w, -1, nx, ny, METEOR.damage * falloff, METEOR.knockback * falloff, 'meteor');
+      }
+      this.emit({ type: 'meteorImpact', t: this.time, meteorId: m.id, x: m.x, y: m.y });
     }
   }
 

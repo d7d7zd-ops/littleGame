@@ -93,6 +93,8 @@ async function run(width, height, tag) {
 
   await page.click('.menu-play');
   assert((await st()).state === 'round', `${tag}: PLAY starts round 1`);
+  // Regression: a focused (hidden) PLAY button must not be re-triggered by Enter later.
+  assert(await page.evaluate(() => !document.activeElement || document.activeElement === document.body), `${tag}: no UI button keeps focus during play`);
   assert((await prof()).pendingRelic === null, `${tag}: relic consumed by the match`);
   await page.evaluate(() => window.__wb.advance(4));
   const au = await page.evaluate(() => ({ state: window.__wb.audio.state, played: window.__wb.audio.played }));

@@ -11,6 +11,8 @@ export const button = (cls: string, text: string, onClick: () => void): HTMLButt
   const b = el('button', cls, text);
   b.addEventListener('click', (e) => {
     e.stopPropagation();
+    // Don't keep keyboard focus: Enter/Space must never re-trigger a hidden button later.
+    b.blur();
     onClick();
   });
   return b;

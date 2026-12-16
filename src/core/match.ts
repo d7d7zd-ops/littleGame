@@ -1,5 +1,6 @@
 import { MATCH, SHOP } from './config';
 import { neutralPassive, SCHOOL_IDS, SCHOOLS, type SchoolId, type SkinId } from './meta';
+import { rollModifiers, type ModifierId } from './modifiers';
 import { RELICS, type RelicId } from './relics';
 import { Rng } from './rng';
 import type { PersonalityId, SpellId } from './types';
@@ -84,6 +85,8 @@ export class Match {
   private readonly botSkill?: [number, number];
   private readonly humanGrace: number;
   readonly relic: RelicId | null;
+  /** Arena modifier for each round (index 0 = round 1, always 'none'). */
+  readonly modifiers: ModifierId[];
 
   constructor(opts: MatchOptions) {
     this.seed = opts.seed >>> 0;
@@ -93,6 +96,7 @@ export class Match {
     this.botSkill = opts.botSkill;
     this.humanGrace = opts.humanGrace ?? 0;
     this.relic = opts.relic ?? null;
+    this.modifiers = rollModifiers(this.rounds, new Rng(this.seed ^ 0xa5a5a5a5));
     const names = NAMES.slice();
     for (let i = names.length - 1; i > 0; i--) {
       const j = this.rng.int(0, i + 1);
@@ -162,6 +166,11 @@ export class Match {
     }
   }
 
+  /** Modifier of the round about to be played. */
+  get nextModifier(): ModifierId {
+    return this.modifiers[Math.min(this.round, this.rounds - 1)] ?? 'none';
+  }
+
   get isOver(): boolean {
     return this.round >= this.rounds;
   }
@@ -179,6 +188,7 @@ export class Match {
       roster: this.roster,
       botSkill: this.botSkill,
       humanGrace: this.round === 0 ? this.humanGrace : 0,
+      modifier: this.modifiers[this.round] ?? 'none',
     });
   }
 

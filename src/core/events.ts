@@ -11,7 +11,7 @@ export type GameEvent =
       targetId: number;
       sourceId: number;
       /** What caused it: a spell or a body slam. */
-      cause: SpellId | 'slam';
+      cause: SpellId | 'slam' | 'meteor';
       x: number;
       y: number;
       dirX: number;
@@ -44,6 +44,8 @@ export type GameEvent =
   | { type: 'death'; t: number; id: number; killerId: number; cause: DeathCause; x: number; y: number }
   | { type: 'ringWarn'; t: number; ring: number }
   | { type: 'ringCollapse'; t: number; ring: number }
+  | { type: 'meteorWarn'; t: number; meteorId: number; x: number; y: number; impactAt: number }
+  | { type: 'meteorImpact'; t: number; meteorId: number; x: number; y: number }
   | { type: 'roundEnd'; t: number; winnerId: number };
 
 export type GameEventType = GameEvent['type'];

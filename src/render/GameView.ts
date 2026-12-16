@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ARENA, WARLOCK } from '../core/config';
 import { AimIndicator } from './AimIndicator';
+import { MeteorViews } from './MeteorView';
 import type { GameEvent } from '../core/events';
 import type { World } from '../core/world';
 import { ArenaView } from './ArenaView';
@@ -53,6 +54,12 @@ export class GameView {
   private readonly runes: RuneViews;
   private readonly waves = new Shockwaves();
   private aim: AimIndicator | null = null;
+  private readonly meteors: MeteorViews;
+  private fxAcc = 0;
+  private quakeAt = 0;
+  private gustAt = 0;
+  /** Ambient modifier sounds are played by the game layer (audio lives outside render). */
+  onAmbientSound: (name: 'rumble' | 'gust') => void = () => {};
   private readonly aimPoint = { x: 0, z: 0 };
   /** Cinematic focus (slow-mo highlight): world XZ + strength 0..1. */
   private cine = { x: 0, z: 0, k: 0, target: 0 };
@@ -94,6 +101,8 @@ export class GameView {
     this.runes = new RuneViews(sigil);
     scene.add(this.runes.group);
     scene.add(this.waves.group);
+    this.meteors = new MeteorViews(this.particles);
+    scene.add(this.meteors.group);
     scene.add(this.particles.points);
   }
 
@@ -137,6 +146,7 @@ export class GameView {
       this.labels.push({ el, bar, kb, lastHp: -1, lastKb: -1 });
     }
     this.followId = world.humanId;
+    this.arena.setFrost(world.modifier === 'ice');
     if (this.aim) {
       this.renderer.scene.remove(this.aim.group);
       this.aim = null;
@@ -247,12 +257,91 @@ export class GameView {
         case 'death':
           this.rig.addTrauma(e.id === this.followId ? 0.8 : 0.3);
           break;
+        case 'meteorImpact': {
+          this.particles.emit({
+            x: e.x, y: 0.4, z: e.y, count: 90, speed: 11, spread: 0.6, dir: [0, 1, 0], cone: 0.75,
+            life: [0.4, 1.1], size: [0.6, 1.4], color: [8, 3, 0.6], colorEnd: [1, 0.1, 0], gravity: -14, drag: 1.5, jitter: 1,
+          });
+          this.particles.emit({ x: e.x, y: 0.6, z: e.y, count: 12, speed: 0.5, life: [0.15, 0.25], size: [6, 9], color: [6, 2.4, 0.5], gravity: 0 });
+          this.waves.spawn(e.x, 0.1, e.y, 0.5, 4.5, 0.5, [3, 1.2, 0.3]);
+          this.rig.addTrauma(Math.max(0, 0.5 - this.distToFocus(e.x, e.y) * 0.02));
+          break;
+        }
         case 'ringCollapse':
           this.rig.addTrauma(0.45);
           break;
         default:
           break;
       }
+    }
+  }
+
+  /** Ambient effects that sell the current round modifier. */
+  private modifierAmbience(world: World, dt: number): void {
+    if (world.modifier === 'none' || world.phase === 'countdown') return;
+    const cx = this.rig.focusX;
+    const cz = this.rig.focusZ;
+    const rnd = (r: number) => (Math.random() * 2 - 1) * r;
+    this.fxAcc += dt;
+    switch (world.modifier) {
+      case 'ice':
+        while (this.fxAcc > 0.012) {
+          this.fxAcc -= 0.012;
+          this.particles.emit({
+            x: cx + rnd(28), y: 4 + Math.random() * 10, z: cz + rnd(22), count: 1, speed: 0.8, life: [4, 6],
+            size: [0.4, 0.75], color: [1.9, 2.1, 2.5], colorEnd: [1.1, 1.25, 1.6], gravity: -0.5, drag: 0.7,
+          });
+        }
+        break;
+      case 'gale': {
+        const wd = world.wind();
+        if (!wd) break;
+        this.gustAt -= dt;
+        if (this.gustAt <= 0) {
+          this.gustAt = 2.2 + Math.random() * 2;
+          this.onAmbientSound('gust');
+        }
+        while (this.fxAcc > 0.012) {
+          this.fxAcc -= 0.012;
+          // Streaks start upwind of the view and blow across it.
+          const ox = cx - wd.x * 20 + rnd(24) * Math.abs(wd.y) + rnd(4);
+          const oz = cz - wd.y * 20 + rnd(24) * Math.abs(wd.x) + rnd(4);
+          this.particles.emit({
+            x: ox, y: 0.4 + Math.random() * 3, z: oz, count: 1, speed: 15, dir: [wd.x, 0, wd.y], cone: 0.04,
+            life: [1.8, 2.8], size: [0.35, 0.6], color: [1.8, 2.0, 2.2], colorEnd: [0.5, 0.55, 0.6], gravity: 0, drag: 0,
+          });
+        }
+        break;
+      }
+      case 'quake':
+        this.quakeAt -= dt;
+        if (this.quakeAt <= 0) {
+          this.quakeAt = 1 + Math.random() * 1.4;
+          this.rig.addTrauma(0.14);
+          this.onAmbientSound('rumble');
+          const a = Math.random() * Math.PI * 2;
+          const r = world.arena.groundRadius;
+          this.particles.emit({
+            x: Math.cos(a) * r, y: -0.5, z: Math.sin(a) * r, count: 24, speed: 2, life: [0.8, 1.4], size: [0.5, 1.0],
+            color: [1.2, 0.9, 0.6], colorEnd: [0.2, 0.15, 0.1], gravity: -6, drag: 1, jitter: 1.5,
+          });
+        }
+        this.fxAcc = 0;
+        break;
+      case 'frenzy':
+      case 'runestorm': {
+        const col: [number, number, number] = world.modifier === 'frenzy' ? [2.6, 0.9, 4.2] : [0.8, 3.4, 1.3];
+        while (this.fxAcc > 0.05) {
+          this.fxAcc -= 0.05;
+          this.particles.emit({
+            x: cx + rnd(22), y: 0.2, z: cz + rnd(16), count: 1, speed: 0.9, dir: [0, 1, 0], cone: 0.2,
+            life: [1.5, 2.6], size: [0.2, 0.38], color: col, gravity: 0.3, drag: 0.5,
+          });
+        }
+        break;
+      }
+      default:
+        this.fxAcc = 0;
     }
   }
 
@@ -307,6 +396,8 @@ export class GameView {
     this.walls.sync(world.walls, dt, world.time);
     this.runes.sync(world.runes, t, world.time);
     this.waves.update(dt);
+    this.meteors.sync(world.meteors, world.time, dt);
+    this.modifierAmbience(world, dt);
 
     // Aim guide for the human.
     if (this.aim && world.humanId >= 0) {
